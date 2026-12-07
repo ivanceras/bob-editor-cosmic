@@ -2,12 +2,13 @@ use std::collections::HashMap;
 
 use cosmic::app::{Core, Settings, Task};
 use cosmic::iced::mouse;
+use cosmic::iced::widget::text_editor;
 use cosmic::iced::widget::canvas::{self, Canvas, Event, Frame, Geometry, Path, Stroke};
 use cosmic::iced::widget::scrollable::{self, Scrollable};
 use cosmic::iced::{Color, Length, Point, Rectangle, Size};
 use cosmic::widget::menu::{self, Item as MenuItem, Tree as MenuTree};
 use cosmic::widget::RcElementWrapper;
-use cosmic::widget::{button, column, container, row, text, text_input};
+use cosmic::widget::{self,  button, column, container, row, text, text_input};
 use cosmic::{Application, Element, Renderer, Theme};
 
 fn main() -> cosmic::iced::Result {
@@ -116,6 +117,7 @@ enum Message {
     ZoomOut,
     ZoomReset,
     ToggleGrid,
+    EditorAction(text_editor::Action),
 }
 
 struct DrawingApp {
@@ -130,6 +132,7 @@ struct DrawingApp {
     zoom: f32,
     show_grid: bool,
     cache: canvas::Cache,
+    editor_content: text_editor::Content,
 }
 
 impl Application for DrawingApp {
@@ -163,6 +166,9 @@ impl Application for DrawingApp {
             zoom: 1.0,
             show_grid: true,
             cache: canvas::Cache::default(),
+            editor_content: text_editor::Content::with_text(
+                "Welcome to COSMIC Sketch & Notes!\n\nDraw on the left, type your notes on the right.",
+            ),
         };
 
         (app, Task::none())
@@ -295,6 +301,9 @@ impl Application for DrawingApp {
                 self.show_grid = !self.show_grid;
                 self.cache.clear();
             }
+            Message::EditorAction(action) => {
+                self.editor_content.perform(action);
+            }
         }
         Task::none()
     }
@@ -308,9 +317,9 @@ impl Application for DrawingApp {
             }
         };
 
-        let toolbar = row::with_capacity(11)
+        let toolbar = column::with_capacity(11)
             .spacing(8)
-            .align_y(cosmic::iced::Alignment::Center)
+            .align_x(cosmic::iced::Alignment::Center)
             .push(tool_btn("Curve Path", Tool::CurvePath))
             .push(tool_btn("Rectangle", Tool::Rectangle))
             .push(tool_btn("Circle", Tool::Circle))
@@ -346,16 +355,37 @@ impl Application for DrawingApp {
             })
             .width(Length::Fill)
             .height(Length::Fill);
-        let layout = column::with_capacity(2)
-            .spacing(12)
-            .padding(12)
-            .push(toolbar)
-            .push(
-                container(scrollable_area)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            );
-        layout.into()
+        //let layout = column::with_capacity(2)
+        //    .spacing(12)
+        //    .padding(12)
+        //    .push(toolbar)
+        //    .push(
+        //        container(scrollable_area)
+        //            .width(Length::Fill)
+        //            .height(Length::Fill),
+        //    );
+        //layout.into()
+
+        // 3. Right-Side Text Editor
+        let editor = text_editor(&self.editor_content)
+            .on_action(Message::EditorAction)
+            .height(Length::Fill)
+            .padding(12);
+
+        let editor_pane = container(editor)
+            .width(Length::FillPortion(1))
+            .height(Length::Fill);
+
+        row![
+            toolbar,
+            widget::divider::vertical::default(),
+            scrollable_area,
+            widget::divider::vertical::default(),
+            editor_pane,
+        ]
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .into()
     }
 }
 #[derive(Default)]
