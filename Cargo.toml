@@ -1,0 +1,12 @@
+[package]
+name = "bob-editor-cosmic"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cosmic = { package = "libcosmic", git = "https://github.com/pop-os/libcosmic", features = [
+    "tokio",
+    "wayland",
+    "winit",
+    "wgpu",
+] }
