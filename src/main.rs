@@ -2,13 +2,14 @@ use std::collections::HashMap;
 
 use cosmic::app::{Core, Settings, Task};
 use cosmic::iced::mouse;
-use cosmic::iced::widget::text_editor;
 use cosmic::iced::widget::canvas::{self, Canvas, Event, Frame, Geometry, Path, Stroke};
+use cosmic::iced::widget::pane_grid::{self, PaneGrid};
 use cosmic::iced::widget::scrollable::{self, Scrollable};
+use cosmic::iced::widget::text_editor;
 use cosmic::iced::{Color, Length, Point, Rectangle, Size};
 use cosmic::widget::menu::{self, Item as MenuItem, Tree as MenuTree};
 use cosmic::widget::RcElementWrapper;
-use cosmic::widget::{self,  button, column, container, row, text, text_input};
+use cosmic::widget::{self, button, column, container, row, text, text_input};
 use cosmic::{Application, Element, Renderer, Theme};
 
 fn main() -> cosmic::iced::Result {
@@ -101,6 +102,12 @@ impl menu::action::MenuAction for AppMenuAction {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum PaneKind {
+    Canvas,
+    Editor,
+}
+
 #[derive(Debug, Clone)]
 enum Message {
     SelectTool(Tool),
@@ -118,6 +125,8 @@ enum Message {
     ZoomReset,
     ToggleGrid,
     EditorAction(text_editor::Action),
+    // PaneGrid resize message
+    PaneResized(pane_grid::ResizeEvent),
 }
 
 struct DrawingApp {
@@ -133,6 +142,8 @@ struct DrawingApp {
     show_grid: bool,
     cache: canvas::Cache,
     editor_content: text_editor::Content,
+    // Side-by-side panes state
+    panes: pane_grid::State<PaneKind>,
 }
 
 impl Application for DrawingApp {
@@ -151,6 +162,9 @@ impl Application for DrawingApp {
     }
 
     fn init(core: Core, _flags: Self::Flags) -> (Self, Task<Self::Message>) {
+        // Initialize PaneGrid with Canvas on the left and Editor on the right
+        let (mut panes, canvas_pane) = pane_grid::State::new(PaneKind::Canvas);
+        let _editor_pane = panes.split(pane_grid::Axis::Vertical, canvas_pane, PaneKind::Editor);
         let default_w = 1200.0;
         let default_h = 900.0;
 
@@ -169,6 +183,7 @@ impl Application for DrawingApp {
             editor_content: text_editor::Content::with_text(
                 "Welcome to COSMIC Sketch & Notes!\n\nDraw on the left, type your notes on the right.",
             ),
+            panes,
         };
 
         (app, Task::none())
@@ -303,6 +318,11 @@ impl Application for DrawingApp {
             }
             Message::EditorAction(action) => {
                 self.editor_content.perform(action);
+                self.cache.clear();
+            }
+            Message::PaneResized(pane_grid::ResizeEvent { split, ratio }) => {
+                self.panes.resize(split, ratio);
+                self.cache.clear();
             }
         }
         Task::none()
@@ -339,53 +359,56 @@ impl Application for DrawingApp {
             )
             .push(button::standard("Resize").on_press(Message::ApplyCanvasSize))
             .push(text(format!(" |  Zoom: {:.0}%", self.zoom * 100.0)));
-        let drawing_canvas = Canvas::new(BoardProgram {
-            active_tool: self.active_tool,
-            shapes: &self.shapes,
-            zoom: self.zoom,
-            show_grid: self.show_grid,
-            cache: &self.cache,
+
+        // 2. Resizable PaneGrid (Drawing Canvas + Text Editor)
+        let pane_grid = PaneGrid::new(&self.panes, |_id, pane_kind, _is_maximized| {
+            let content: Element<'_, Message> = match pane_kind {
+                PaneKind::Canvas => {
+                    let drawing_canvas = Canvas::new(BoardProgram {
+                        active_tool: self.active_tool,
+                        shapes: &self.shapes,
+                        zoom: self.zoom,
+                        show_grid: self.show_grid,
+                        cache: &self.cache,
+                    })
+                    .width(Length::Fixed(self.canvas_width * self.zoom))
+                    .height(Length::Fixed(self.canvas_height * self.zoom));
+
+                    let scrollable_area = Scrollable::new(drawing_canvas)
+                        .direction(scrollable::Direction::Both {
+                            vertical: scrollable::Scrollbar::default(),
+                            horizontal: scrollable::Scrollbar::default(),
+                        })
+                        .width(Length::Fill)
+                        .height(Length::Fill);
+                    scrollable_area.into()
+                }
+
+                PaneKind::Editor => {
+                    // 3. Right-Side Text Editor
+                    let editor = text_editor(&self.editor_content)
+                        .on_action(Message::EditorAction)
+                        .height(Length::Fill)
+                        .padding(12);
+
+                    let editor_pane = container(editor)
+                        .width(Length::FillPortion(1))
+                        .height(Length::Fill);
+                    editor_pane.into()
+                }
+            };
+
+            pane_grid::Content::new(content)
         })
-        .width(Length::Fixed(self.canvas_width * self.zoom))
-        .height(Length::Fixed(self.canvas_height * self.zoom));
-        let scrollable_area = Scrollable::new(drawing_canvas)
-            .direction(scrollable::Direction::Both {
-                vertical: scrollable::Scrollbar::default(),
-                horizontal: scrollable::Scrollbar::default(),
-            })
-            .width(Length::Fill)
-            .height(Length::Fill);
-        //let layout = column::with_capacity(2)
-        //    .spacing(12)
-        //    .padding(12)
-        //    .push(toolbar)
-        //    .push(
-        //        container(scrollable_area)
-        //            .width(Length::Fill)
-        //            .height(Length::Fill),
-        //    );
-        //layout.into()
-
-        // 3. Right-Side Text Editor
-        let editor = text_editor(&self.editor_content)
-            .on_action(Message::EditorAction)
-            .height(Length::Fill)
-            .padding(12);
-
-        let editor_pane = container(editor)
-            .width(Length::FillPortion(1))
-            .height(Length::Fill);
-
-        row![
-            toolbar,
-            widget::divider::vertical::default(),
-            scrollable_area,
-            widget::divider::vertical::default(),
-            editor_pane,
-        ]
-        .height(Length::Fill)
         .width(Length::Fill)
-        .into()
+        .height(Length::Fill)
+        .spacing(4)
+        .on_resize(10, Message::PaneResized);
+
+        row![toolbar, widget::divider::vertical::default(), pane_grid,]
+            .height(Length::Fill)
+            .width(Length::Fill)
+            .into()
     }
 }
 #[derive(Default)]
@@ -478,12 +501,11 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
         let cosmic = theme.cosmic();
         let shape_color = cosmic.on_bg_color().into();
         let in_progress_shape_color = cosmic.accent.base.into();
-        let mut grid_color:Color = cosmic.palette.neutral_6.into();
+        let mut grid_color: Color = cosmic.palette.neutral_6.into();
         grid_color.a = grid_color.a * 0.5;
 
         let committed = self.cache.draw(renderer, bounds.size(), |frame| {
             let bg = Path::rectangle(Point::ORIGIN, bounds.size());
-
 
             let surface_bg: Color = cosmic.primary(true).base.into();
             frame.fill(&bg, surface_bg);
@@ -491,9 +513,7 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
             frame.with_save(|frame| {
                 frame.scale(self.zoom);
                 if self.show_grid {
-                    let grid_stroke = Stroke::default()
-                        .with_width(1.0)
-                        .with_color(grid_color);
+                    let grid_stroke = Stroke::default().with_width(1.0).with_color(grid_color);
 
                     let step = 40.0;
                     let unscaled_w = bounds.width / self.zoom;
@@ -517,9 +537,7 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
             });
             frame.stroke(
                 &bg,
-                Stroke::default()
-                    .with_width(2.0)
-                    .with_color(grid_color),
+                Stroke::default().with_width(2.0).with_color(grid_color),
             );
         });
         let mut preview_frame = Frame::new(renderer, bounds.size());
