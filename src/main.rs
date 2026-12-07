@@ -374,14 +374,14 @@ impl Application for DrawingApp {
                     .width(Length::Fixed(self.canvas_width * self.zoom))
                     .height(Length::Fixed(self.canvas_height * self.zoom));
 
-                    let scrollable_area = Scrollable::new(drawing_canvas)
+                    Scrollable::new(drawing_canvas)
                         .direction(scrollable::Direction::Both {
                             vertical: scrollable::Scrollbar::default(),
                             horizontal: scrollable::Scrollbar::default(),
                         })
                         .width(Length::Fill)
-                        .height(Length::Fill);
-                    scrollable_area.into()
+                        .height(Length::Fill)
+                        .into()
                 }
 
                 PaneKind::Editor => {
@@ -391,10 +391,9 @@ impl Application for DrawingApp {
                         .height(Length::Fill)
                         .padding(12);
 
-                    let editor_pane = container(editor)
+                    container(editor)
                         .width(Length::FillPortion(1))
-                        .height(Length::Fill);
-                    editor_pane.into()
+                        .height(Length::Fill).into()
                 }
             };
 
