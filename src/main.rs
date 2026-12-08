@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
 use cosmic::app::{Core, Settings, Task};
-use cosmic::iced::mouse;
+use cosmic::iced::mouse::{self, Cursor};
 use cosmic::iced::widget::canvas::{self, Canvas, Event, Frame, Geometry, Path, Stroke};
 use cosmic::iced::widget::pane_grid::{self, PaneGrid};
 use cosmic::iced::widget::scrollable::{self, Scrollable};
 use cosmic::iced::widget::text_editor;
-use cosmic::iced::{Color, Length, Point, Rectangle, Size};
+use cosmic::iced::{Color, Length, Point, Rectangle, Size, Vector, Radius};
+use cosmic::widget::canvas::{Event as CanvasEvent, LineCap, LineDash, LineJoin, Program};
 use cosmic::widget::menu::{self, Item as MenuItem, Tree as MenuTree};
 use cosmic::widget::RcElementWrapper;
 use cosmic::widget::{self, button, column, container, row, text, text_input};
@@ -21,13 +22,86 @@ fn main() -> cosmic::iced::Result {
 enum Tool {
     Circle,
     Rectangle,
+    RoundedRect,
     CurvePath,
+}
+
+// ============================================================================
+// 1. Toolbar Icon Program (Draws Solid or Dashed Rectangle via Path Stroke)
+// ============================================================================
+
+struct ToolIcon {
+    tool: Tool,
+}
+
+impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        theme: &Theme,
+        bounds: Rectangle,
+        _cursor: Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+
+        let pad = 3.0;
+
+        let color = Color::from(theme.cosmic().on_bg_color());
+
+        let stroke = match self.tool {
+            Tool::Circle => {
+                let center = Point::new(bounds.width / 2.0, bounds.height / 2.0);
+                let radius = (bounds.width.min(bounds.height) / 2.0) - 2.5;
+                let stroke = Stroke::default().with_color(color).with_width(1.75);
+                frame.stroke(&Path::circle(center, radius), stroke);
+            }
+            Tool::Rectangle => {
+                let path = Path::rectangle(
+                    Point::new(pad, pad),
+                    Size::new(bounds.width - pad * 2.0, bounds.height - pad * 2.0),
+                );
+                let stroke = Stroke::default().with_color(color).with_width(1.75);
+                frame.stroke(&path, stroke);
+            }
+            Tool::RoundedRect => {
+                let path = Path::rounded_rectangle(
+                    Point::new(pad, pad),
+                    Size::new(bounds.width - pad * 2.0, bounds.height - pad * 2.0),
+                    Radius::new(4.0)
+                );
+                let stroke = Stroke::default().with_color(color).with_width(1.75);
+                frame.stroke(&path, stroke);
+            }
+            Tool::CurvePath => {
+                let stroke = Stroke {
+                    style: color.into(),
+                    width: 1.75,
+                    line_cap: LineCap::Butt,
+                    line_join: LineJoin::Miter,
+                    line_dash: LineDash {
+                        segments: &[3.0, 2.0],
+                        offset: 0,
+                    },
+                };
+                let path = Path::rectangle(
+                    Point::new(pad, pad),
+                    Size::new(bounds.width - pad * 2.0, bounds.height - pad * 2.0),
+                );
+                frame.stroke(&path, stroke);
+            }
+        };
+
+        vec![frame.into_geometry()]
+    }
 }
 
 #[derive(Debug, Clone)]
 enum Shape {
     Circle { center: Point, radius: f32 },
-    Rectangle { top_left: Point, size: Size },
+    Rectangle { top_left: Point, size: Size, is_round: bool },
     CurvePath { points: Vec<Point> },
 }
 
@@ -42,10 +116,15 @@ impl Shape {
                     frame.stroke(&circle, stroke);
                 }
             }
-            Shape::Rectangle { top_left, size } => {
+            Shape::Rectangle { top_left, size, is_round } => {
                 if size.width > 0.5 && size.height > 0.5 {
-                    let rect = Path::rectangle(*top_left, *size);
-                    frame.stroke(&rect, stroke);
+                    if *is_round{
+                        let rect = Path::rounded_rectangle(*top_left, *size, Radius::new(10.0));
+                        frame.stroke(&rect, stroke);
+                    }else{
+                        let rect = Path::rectangle(*top_left, *size);
+                        frame.stroke(&rect, stroke);
+                    }
                 }
             }
             Shape::CurvePath { points } => {
@@ -194,7 +273,6 @@ impl Application for DrawingApp {
         let key_binds = HashMap::new();
 
         let file_menu = MenuTree::with_children(
-            //menu::root("File"),
             RcElementWrapper::new(Element::from(menu::root("File"))),
             menu::items(
                 &key_binds,
@@ -207,7 +285,6 @@ impl Application for DrawingApp {
         );
 
         let edit_menu = MenuTree::with_children(
-            //menu::root("Edit"),
             RcElementWrapper::new(Element::from(menu::root("Edit"))),
             menu::items(
                 &key_binds,
@@ -221,7 +298,6 @@ impl Application for DrawingApp {
         );
 
         let view_menu = MenuTree::with_children(
-            //menu::root("View"),
             RcElementWrapper::new(Element::from(menu::root("View"))),
             menu::items(
                 &key_binds,
@@ -330,35 +406,35 @@ impl Application for DrawingApp {
 
     fn view(&self) -> Element<'_, Self::Message> {
         let tool_btn = |label: &'static str, tool: Tool| {
+            let icon = widget::canvas(ToolIcon { tool })
+                .width(Length::Fixed(32.0))
+                .height(Length::Fixed(32.0));
+
+            let content = row::with_capacity(2)
+                .push(icon)
+                .push(text(label))
+                .spacing(8)
+                .align_y(cosmic::iced::Alignment::Center);
+
+            let mut btn = button::custom(content)
+                .on_press(Message::SelectTool(tool))
+                .padding([6, 12]);
+
             if self.active_tool == tool {
-                button::suggested(label).on_press(Message::SelectTool(tool))
+                btn = btn.class(cosmic::theme::Button::Suggested);
             } else {
-                button::standard(label).on_press(Message::SelectTool(tool))
+                btn = btn.class(cosmic::theme::Button::Standard);
             }
+            btn
         };
 
         let toolbar = column::with_capacity(11)
             .spacing(8)
-            .align_x(cosmic::iced::Alignment::Center)
-            .push(tool_btn("Curve Path", Tool::CurvePath))
-            .push(tool_btn("Rectangle", Tool::Rectangle))
+            .align_x(cosmic::iced::Alignment::Start)
             .push(tool_btn("Circle", Tool::Circle))
-            .push(text(" |  Width:"))
-            .push(
-                text_input("Width", &self.width_input)
-                    .on_input(Message::WidthInput)
-                    .on_submit(|_| Message::ApplyCanvasSize)
-                    .width(Length::Fixed(80.0)),
-            )
-            .push(text("Height:"))
-            .push(
-                text_input("Height", &self.height_input)
-                    .on_input(Message::HeightInput)
-                    .on_submit(|_| Message::ApplyCanvasSize)
-                    .width(Length::Fixed(80.0)),
-            )
-            .push(button::standard("Resize").on_press(Message::ApplyCanvasSize))
-            .push(text(format!(" |  Zoom: {:.0}%", self.zoom * 100.0)));
+            .push(tool_btn("Rectangle", Tool::Rectangle))
+            .push(tool_btn("RoundedRect", Tool::RoundedRect))
+            .push(tool_btn("Curve Path", Tool::CurvePath));
 
         // 2. Resizable PaneGrid (Drawing Canvas + Text Editor)
         let pane_grid = PaneGrid::new(&self.panes, |_id, pane_kind, _is_maximized| {
@@ -393,7 +469,8 @@ impl Application for DrawingApp {
 
                     container(editor)
                         .width(Length::FillPortion(1))
-                        .height(Length::Fill).into()
+                        .height(Length::Fill)
+                        .into()
                 }
             };
 
@@ -445,6 +522,12 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
                     Tool::Rectangle => Shape::Rectangle {
                         top_left: cursor_pos,
                         size: Size::ZERO,
+                        is_round: false,
+                    },
+                    Tool::RoundedRect => Shape::Rectangle {
+                        top_left: cursor_pos,
+                        size: Size::ZERO,
+                        is_round: true,
                     },
                     Tool::CurvePath => Shape::CurvePath {
                         points: vec![cursor_pos],
@@ -460,7 +543,7 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
                         *center = start;
                         *radius = start.distance(cursor_pos);
                     }
-                    Shape::Rectangle { top_left, size } => {
+                    Shape::Rectangle { top_left, size, is_round } => {
                         top_left.x = start.x.min(cursor_pos.x);
                         top_left.y = start.y.min(cursor_pos.y);
                         size.width = (cursor_pos.x - start.x).abs();
@@ -501,7 +584,7 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
         let shape_color = cosmic.on_bg_color().into();
         let in_progress_shape_color = cosmic.accent.base.into();
         let mut grid_color: Color = cosmic.palette.neutral_6.into();
-        grid_color.a = grid_color.a * 0.5;
+        grid_color.a = grid_color.a * 0.2;
 
         let committed = self.cache.draw(renderer, bounds.size(), |frame| {
             let bg = Path::rectangle(Point::ORIGIN, bounds.size());
@@ -514,20 +597,21 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
                 if self.show_grid {
                     let grid_stroke = Stroke::default().with_width(1.0).with_color(grid_color);
 
-                    let step = 40.0;
+                    let x_step = 10.0;
+                    let y_step = 20.0;
                     let unscaled_w = bounds.width / self.zoom;
                     let unscaled_h = bounds.height / self.zoom;
-                    let mut x = step;
+                    let mut x = x_step;
                     while x < unscaled_w {
                         let line = Path::line(Point::new(x, 0.0), Point::new(x, unscaled_h));
                         frame.stroke(&line, grid_stroke);
-                        x += step;
+                        x += x_step;
                     }
-                    let mut y = step;
+                    let mut y = y_step;
                     while y < unscaled_h {
                         let line = Path::line(Point::new(0.0, y), Point::new(unscaled_w, y));
                         frame.stroke(&line, grid_stroke);
-                        y += step;
+                        y += y_step;
                     }
                 }
                 for shape in self.shapes {
@@ -536,7 +620,7 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
             });
             frame.stroke(
                 &bg,
-                Stroke::default().with_width(2.0).with_color(grid_color),
+                Stroke::default().with_width(1.0).with_color(grid_color),
             );
         });
         let mut preview_frame = Frame::new(renderer, bounds.size());

@@ -2,6 +2,7 @@
 name = "bob-editor-cosmic"
 version = "0.1.0"
 edition = "2024"
+default-run = "bob-editor-cosmic"
 
 [dependencies]
 cosmic = { package = "libcosmic", git = "https://github.com/pop-os/libcosmic", features = [
@@ -10,3 +11,5 @@ cosmic = { package = "libcosmic", git = "https://github.com/pop-os/libcosmic", f
     "winit",
     "wgpu",
 ] }
+rfd = "0.15"
+tokio = { version = "1", features = ["fs"] }
