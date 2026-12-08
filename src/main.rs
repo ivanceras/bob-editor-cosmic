@@ -56,10 +56,49 @@ impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
 
         let stroke = match self.tool {
             Tool::Select => {
-                let center = Point::new(bounds.width / 2.0, bounds.height / 2.0);
-                let radius = (bounds.width.min(bounds.height) / 2.0) - 2.5;
-                let stroke = Stroke::default().with_color(color).with_width(1.75);
-                frame.stroke(&Path::circle(center, radius), stroke);
+                // Normalize to a 24x24 grid
+                let sx = bounds.width / 24.0;
+                let sy = bounds.height / 24.0;
+                let pt = |x: f32, y: f32| Point::new(x * sx, y * sy);
+
+                // Classic Linux X11 / Wayland left_ptr silhouette
+                let pointer = Path::new(|builder| {
+                    builder.move_to(pt(6.0, 2.5)); // Sharp top-left tip
+                    builder.line_to(pt(6.0, 18.5)); // Vertical left spine
+                    builder.line_to(pt(9.8, 14.8)); // Left inner notch
+                    builder.line_to(pt(13.2, 21.2)); // Angled tail bottom-left
+                    builder.line_to(pt(15.6, 20.0)); // Angled tail bottom-right
+                    builder.line_to(pt(12.2, 13.6)); // Right inner notch
+                    builder.line_to(pt(18.2, 13.6)); // Horizontal right wing
+                    builder.close();
+                });
+
+                // Subtle drop shadow for depth (characteristic of Adwaita/Breeze cursors)
+                let shadow = Path::new(|builder| {
+                    builder.move_to(pt(6.8, 3.5));
+                    builder.line_to(pt(6.8, 19.5));
+                    builder.line_to(pt(10.6, 15.8));
+                    builder.line_to(pt(14.0, 22.2));
+                    builder.line_to(pt(16.4, 21.0));
+                    builder.line_to(pt(13.0, 14.6));
+                    builder.line_to(pt(19.0, 14.6));
+                    builder.close();
+                });
+
+                frame.fill(&shadow, Color::from_rgba(0.0, 0.0, 0.0, 0.25));
+
+                // White outer border drawn first so the black fill sits crisply inside it
+                frame.stroke(
+                    &pointer,
+                    Stroke::default()
+                        .with_width(2.4)
+                        .with_color(Color::WHITE)
+                        .with_line_join(LineJoin::Round)
+                        .with_line_cap(LineCap::Round),
+                );
+
+                // Classic Linux dark/black cursor body
+                frame.fill(&pointer, Color::from_rgb(0.11, 0.11, 0.12));
             }
             Tool::Circle => {
                 let center = Point::new(bounds.width / 2.0, bounds.height / 2.0);
@@ -85,29 +124,64 @@ impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
                 frame.stroke(&path, stroke);
             }
             Tool::QuadraticCurve => {
-                let path = Path::line(
-                    Point::new(pad, pad),
-                    Point::new(bounds.width - pad * 2.0, bounds.height - pad * 2.0),
+                let color: Color = theme.cosmic().on_bg_color().into();
+                let scale = bounds.width.min(bounds.height) / 24.0;
+
+                let line = Line::new(
+                    Point::new(5.5 * scale, 5.5 * scale),
+                    Point::new(19.0 * scale, 19.0 * scale),
                 );
-                let stroke = Stroke::default().with_color(color).with_width(1.75);
-                frame.stroke(&path, stroke);
+
+                draw_connector_line(
+                    &mut frame,
+                    line,
+                    color,
+                    2.2 * scale, // stroke_width
+                    2.5 * scale, // dot_radius
+                    6.0 * scale, // arrow_length
+                );
             }
             Tool::MultiPointCurve => {
-                let stroke = Stroke {
-                    style: color.into(),
-                    width: 1.75,
-                    line_cap: LineCap::Butt,
-                    line_join: LineJoin::Miter,
-                    line_dash: LineDash {
-                        segments: &[3.0, 2.0],
-                        offset: 0,
-                    },
-                };
-                let path = Path::rectangle(
-                    Point::new(pad, pad),
-                    Size::new(bounds.width - pad * 2.0, bounds.height - pad * 2.0),
+                let sx = bounds.width / 24.0;
+                let sy = bounds.height / 24.0;
+                let pt = |x: f32, y: f32| Point::new(x * sx, y * sy);
+                let color: Color = theme.cosmic().on_bg_color().into();
+
+                // Smooth multi-segment S-curve passing through 3 anchor points
+                let curve = Path::new(|builder| {
+                    builder.move_to(pt(4.5, 18.5)); // Start point (bottom-left)
+                                                    // First curve segment to middle inflection point (12.0, 12.0)
+                    builder.bezier_curve_to(
+                        pt(4.5, 11.5),  // Control 1
+                        pt(9.5, 14.5),  // Control 2
+                        pt(12.0, 12.0), // Midpoint node
+                    );
+                    // Second curve segment to end point (top-right)
+                    builder.bezier_curve_to(
+                        pt(14.5, 9.5),  // Control 3
+                        pt(19.5, 12.5), // Control 4
+                        pt(19.5, 5.5),  // End point (top-right)
+                    );
+                });
+
+                frame.stroke(
+                    &curve,
+                    Stroke::default()
+                        .with_width(2.0)
+                        .with_color(color)
+                        .with_line_cap(LineCap::Round)
+                        .with_line_join(LineJoin::Round),
                 );
-                frame.stroke(&path, stroke);
+
+                // Solid circular nodes at the 3 curve vertices
+                let nodes = Path::new(|builder| {
+                    let r = 2.1 * sx.min(sy);
+                    builder.circle(pt(4.5, 18.5), r); // Start node
+                    builder.circle(pt(12.0, 12.0), r); // Middle node
+                    builder.circle(pt(19.5, 5.5), r); // End node
+                });
+
+                frame.fill(&nodes, color);
             }
         };
 
@@ -452,7 +526,7 @@ impl Application for DrawingApp {
     type Flags = ();
     type Message = Message;
 
-    const APP_ID: &'static str = "com.example.CosmicDraw";
+    const APP_ID: &'static str = "com.ivanceras.BobEditor";
 
     fn core(&self) -> &Core {
         &self.core
@@ -994,12 +1068,8 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
         let cosmic = theme.cosmic();
         let preview_color = cosmic.accent.base.into();
         let shape_color = cosmic.on_bg_color().into();
-        let stroke = Stroke::default()
-            .with_color(shape_color)
-            .with_width(2.5);
-        let preview_stroke = Stroke::default()
-            .with_color(preview_color)
-            .with_width(2.0);
+        let stroke = Stroke::default().with_color(shape_color).with_width(2.5);
+        let preview_stroke = Stroke::default().with_color(preview_color).with_width(2.0);
         let committed = self.cache.draw(renderer, bounds.size(), |frame| {
             for shape in &self.shapes {
                 shape.draw(frame, stroke);
@@ -1158,4 +1228,80 @@ fn make_rect(p1: Point, p2: Point, is_round: bool) -> Shape {
         size: Size::new(width, height),
         is_round,
     }
+}
+#[derive(Debug, Clone, Copy)]
+pub struct Line {
+    pub start: Point,
+    pub end: Point,
+}
+
+impl Line {
+    pub fn new(start: Point, end: Point) -> Self {
+        Self { start, end }
+    }
+}
+
+/// Draws a line aligned with `line`, a solid circle at `line.start`,
+/// and a solid triangular arrowhead at `line.end` pointing in the line's direction.
+pub fn draw_connector_line(
+    frame: &mut Frame,
+    line: Line,
+    color: Color,
+    stroke_width: f32,
+    dot_radius: f32,
+    arrow_length: f32,
+) {
+    let dx = line.end.x - line.start.x;
+    let dy = line.end.y - line.start.y;
+    let len = dx.hypot(dy);
+
+    // Handle zero-length lines gracefully by drawing just the starting dot
+    if len < f32::EPSILON {
+        let dot = Path::circle(line.start, dot_radius);
+        frame.fill(&dot, color);
+        return;
+    }
+
+    // Angle of the line in radians
+    let angle = dy.atan2(dx);
+    let head_spread = std::f32::consts::FRAC_PI_6; // 30 degrees half-angle
+
+    // Stop the line stroke slightly before `line.end` so a round cap doesn't poke past the sharp arrow tip
+    let shaft_end = Point::new(
+        line.end.x - (arrow_length * 0.65) * angle.cos(),
+        line.end.y - (arrow_length * 0.65) * angle.sin(),
+    );
+
+    // 1. Draw the main line shaft
+    let shaft = Path::line(line.start, shaft_end);
+    frame.stroke(
+        &shaft,
+        Stroke::default()
+            .with_width(stroke_width)
+            .with_color(color)
+            .with_line_cap(LineCap::Round),
+    );
+
+    // 2. Draw the solid dot at the starting point
+    let start_dot = Path::circle(line.start, dot_radius);
+    frame.fill(&start_dot, color);
+
+    // 3. Draw the solid triangular arrowhead pointing along `angle` at `line.end`
+    let left_wing = Point::new(
+        line.end.x - arrow_length * (angle - head_spread).cos(),
+        line.end.y - arrow_length * (angle - head_spread).sin(),
+    );
+    let right_wing = Point::new(
+        line.end.x - arrow_length * (angle + head_spread).cos(),
+        line.end.y - arrow_length * (angle + head_spread).sin(),
+    );
+
+    let arrowhead = Path::new(|builder| {
+        builder.move_to(line.end);
+        builder.line_to(left_wing);
+        builder.line_to(right_wing);
+        builder.close();
+    });
+
+    frame.fill(&arrowhead, color);
 }
