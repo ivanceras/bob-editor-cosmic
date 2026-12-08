@@ -25,7 +25,7 @@ pub enum Tool {
     Circle,
     Rectangle,
     RoundedRect,
-    QuadraticCurve,
+    ArrowLine,
     MultiPointCurve,
 }
 
@@ -123,7 +123,7 @@ impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
                 let stroke = Stroke::default().with_color(color).with_width(1.75);
                 frame.stroke(&path, stroke);
             }
-            Tool::QuadraticCurve => {
+            Tool::ArrowLine => {
                 let color: Color = theme.cosmic().on_bg_color().into();
                 let scale = bounds.width.min(bounds.height) / 24.0;
 
@@ -200,7 +200,7 @@ enum Shape {
         size: Size,
         is_round: bool,
     },
-    QuadraticCurve {
+    ArrowLine {
         start: Point,
         control: Point,
         end: Point,
@@ -230,7 +230,7 @@ impl Shape {
                     frame.stroke(&Path::rectangle(*top_left, *size), stroke);
                 }
             }
-            Shape::QuadraticCurve {
+            Shape::ArrowLine {
                 start,
                 control,
                 end,
@@ -295,7 +295,7 @@ impl Shape {
                     Point::new(left, bottom),  // 3: Bottom-Left
                 ]
             }
-            Shape::QuadraticCurve {
+            Shape::ArrowLine {
                 start,
                 control,
                 end,
@@ -339,7 +339,7 @@ impl Shape {
                     (anchor.y - new_pos.y).abs().max(4.0),
                 );
             }
-            Shape::QuadraticCurve {
+            Shape::ArrowLine {
                 start,
                 control,
                 end,
@@ -366,7 +366,7 @@ impl Shape {
             Shape::Rectangle { top_left, .. } => {
                 *top_left = *top_left + delta;
             }
-            Shape::QuadraticCurve {
+            Shape::ArrowLine {
                 start,
                 control,
                 end,
@@ -405,7 +405,7 @@ impl Shape {
 
                 near_horiz || near_vert
             }
-            Shape::QuadraticCurve {
+            Shape::ArrowLine {
                 start,
                 control,
                 end,
@@ -760,7 +760,7 @@ impl Application for DrawingApp {
         let toolbar = column![
             tool_btn("Select", Tool::Select),
             tool_btn("Circle", Tool::Circle),
-            tool_btn("ArrowLine", Tool::QuadraticCurve),
+            tool_btn("ArrowLine", Tool::ArrowLine),
             tool_btn("Rectangle", Tool::Rectangle),
             tool_btn("RoundedRect", Tool::RoundedRect),
             tool_btn("MultiPointCurve", Tool::MultiPointCurve),
@@ -927,7 +927,7 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                         };
                         return Some(Action::request_redraw().and_capture());
                     }
-                    Tool::QuadraticCurve => match state {
+                    Tool::ArrowLine => match state {
                         InteractionState::Idle => {
                             *state = InteractionState::QuadraticStep1 {
                                 start: cursor_pos,
@@ -936,7 +936,7 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                             return Some(Action::request_redraw().and_capture());
                         }
                         InteractionState::QuadraticStep2 { start, end, .. } => {
-                            let shape = Shape::QuadraticCurve {
+                            let shape = Shape::ArrowLine {
                                 start: *start,
                                 control: cursor_pos,
                                 end: *end,
@@ -1103,7 +1103,7 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                             guide_stroke,
                         );
                     }
-                    Shape::QuadraticCurve {
+                    Shape::ArrowLine {
                         start,
                         control,
                         end,
@@ -1160,7 +1160,7 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                 end,
                 control,
             } => {
-                let s = Shape::QuadraticCurve {
+                let s = Shape::ArrowLine {
                     start: *start,
                     control: *control,
                     end: *end,
