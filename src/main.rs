@@ -6,8 +6,8 @@ use cosmic::iced::mouse::{self, Cursor};
 use cosmic::iced::widget::canvas::{self, Action, Canvas, Event, Frame, Geometry, Path, Stroke};
 use cosmic::iced::widget::pane_grid::{self, PaneGrid};
 use cosmic::iced::widget::scrollable::{self, Scrollable};
-use cosmic::iced::widget::text_editor;
 use cosmic::iced::widget::text::Wrapping;
+use cosmic::iced::widget::text_editor;
 use cosmic::iced::{
     Alignment, Background, Border, Color, Length, Point, Radius, Rectangle, Size, Vector,
 };
@@ -455,6 +455,8 @@ enum AppMenuAction {
     ZoomOut,
     ZoomReset,
     ToggleWordWrap,
+    ToggleEditor,
+    ToggleCanvas,
 }
 
 impl menu::action::MenuAction for AppMenuAction {
@@ -471,6 +473,8 @@ impl menu::action::MenuAction for AppMenuAction {
             AppMenuAction::ZoomOut => Message::ZoomOut,
             AppMenuAction::ZoomReset => Message::ZoomReset,
             AppMenuAction::ToggleWordWrap => Message::ToggleWordWrap,
+            AppMenuAction::ToggleEditor => Message::ToggleEditor,
+            AppMenuAction::ToggleCanvas => Message::ToggleCanvas,
         }
     }
 }
@@ -504,6 +508,8 @@ enum Message {
     EditorAction(text_editor::Action),
     // PaneGrid resize message
     PaneResized(pane_grid::ResizeEvent),
+    ToggleCanvas,
+    ToggleEditor,
 }
 
 struct DrawingApp {
@@ -522,6 +528,8 @@ struct DrawingApp {
     // Side-by-side panes state
     panes: pane_grid::State<PaneKind>,
     selected_shape: Option<usize>,
+    canvas_pane: Option<pane_grid::Pane>,
+    editor_pane: Option<pane_grid::Pane>,
 }
 
 impl Application for DrawingApp {
@@ -542,7 +550,10 @@ impl Application for DrawingApp {
     fn init(core: Core, _flags: Self::Flags) -> (Self, Task<Self::Message>) {
         // Initialize PaneGrid with Canvas on the left and Editor on the right
         let (mut panes, canvas_pane) = pane_grid::State::new(PaneKind::Canvas);
-        let _editor_pane = panes.split(pane_grid::Axis::Vertical, canvas_pane, PaneKind::Editor);
+        let editor_pane = panes
+            .split(pane_grid::Axis::Vertical, canvas_pane, PaneKind::Editor)
+            .map(|(pane, _split)| pane);
+
         let default_w = 1200.0;
         let default_h = 900.0;
 
@@ -563,6 +574,8 @@ impl Application for DrawingApp {
             ),
             panes,
             selected_shape: None,
+            canvas_pane: Some(canvas_pane),
+            editor_pane,
         };
 
         (app, Task::none())
@@ -606,6 +619,18 @@ impl Application for DrawingApp {
                     MenuItem::Button("Zoom Out", None, AppMenuAction::ZoomOut),
                     MenuItem::Button("Reset Zoom (100%)", None, AppMenuAction::ZoomReset),
                     MenuItem::Divider,
+                    MenuItem::CheckBox(
+                        "Editor",
+                        None,
+                        self.editor_pane.is_some(),
+                        AppMenuAction::ToggleEditor,
+                    ),
+                    MenuItem::CheckBox(
+                        "Canvas",
+                        None,
+                        self.canvas_pane.is_some(),
+                        AppMenuAction::ToggleCanvas,
+                    ),
                     MenuItem::CheckBox(
                         "Word Wrap",
                         None,
@@ -725,11 +750,69 @@ impl Application for DrawingApp {
                 self.panes.resize(split, ratio);
                 self.cache.clear();
             }
+            Message::ToggleCanvas => {
+                if let Some(canvas_pane) = self.canvas_pane {
+                    // Only close if the editor is open, or reset to empty state
+                    if self.editor_pane.is_some() {
+                        self.panes.close(canvas_pane);
+                        self.canvas_pane = None;
+                    } else {
+                        // Both are now hidden
+                        self.canvas_pane = None;
+                    }
+                } else if let Some(editor_pane) = self.editor_pane {
+                    // Editor is currently alone: split it, then swap so Canvas stays on the left
+                    if let Some((new_canvas_pane, _split)) =
+                        self.panes
+                            .split(pane_grid::Axis::Vertical, editor_pane, PaneKind::Canvas)
+                    {
+                        self.panes.swap(editor_pane, new_canvas_pane);
+                        self.canvas_pane = Some(new_canvas_pane);
+                    }
+                } else {
+                    // Both were hidden: initialize a fresh PaneGrid with just the Canvas
+                    let (panes, canvas_pane) = pane_grid::State::new(PaneKind::Canvas);
+                    self.panes = panes;
+                    self.canvas_pane = Some(canvas_pane);
+                }
+                self.cache.clear();
+            }
+            Message::ToggleEditor => {
+                if let Some(editor_pane) = self.editor_pane {
+                    if self.canvas_pane.is_some() {
+                        self.panes.close(editor_pane);
+                    }
+                    self.editor_pane = None;
+                } else if let Some(canvas_pane) = self.canvas_pane {
+                    // Canvas is open: split vertically so Editor appears on the right
+                    self.editor_pane = self
+                        .panes
+                        .split(pane_grid::Axis::Vertical, canvas_pane, PaneKind::Editor)
+                        .map(|(pane, _split)| pane);
+                } else {
+                    // Both were hidden: initialize a fresh PaneGrid with just the Editor
+                    let (panes, editor_pane) = pane_grid::State::new(PaneKind::Editor);
+                    self.panes = panes;
+                    self.editor_pane = Some(editor_pane);
+                }
+                self.cache.clear();
+            }
         }
         Task::none()
     }
 
     fn view(&self) -> Element<'_, Self::Message> {
+        if self.canvas_pane.is_none() && self.editor_pane.is_none() {
+            return container(text::body(
+                "Both panes are hidden. Use the View menu to show the Canvas or Text Editor.",
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(cosmic::iced::Alignment::Center)
+            .align_y(cosmic::iced::Alignment::Center)
+            .into();
+        }
+
         let tool_btn = |label: &'static str, tool: Tool| {
             let icon = widget::canvas(ToolIcon { tool })
                 .width(Length::Fixed(32.0))
@@ -790,9 +873,9 @@ impl Application for DrawingApp {
                 }
 
                 PaneKind::Editor => {
-                    let wrapping = if self.word_wrap{
+                    let wrapping = if self.word_wrap {
                         Wrapping::Word
-                    }else{
+                    } else {
                         Wrapping::None
                     };
                     // 3. Right-Side Text Editor
@@ -825,7 +908,6 @@ impl Application for DrawingApp {
                             style
                         });
 
-
                     container(editor)
                         .width(Length::Fill)
                         .height(Length::Fill)
@@ -840,10 +922,17 @@ impl Application for DrawingApp {
         .spacing(4)
         .on_resize(10, Message::PaneResized);
 
-        row![toolbar, widget::divider::vertical::default(), pane_grid,]
-            .height(Length::Fill)
-            .width(Length::Fill)
-            .into()
+        if self.canvas_pane.is_some() {
+            row![toolbar, widget::divider::vertical::default(), pane_grid,]
+                .height(Length::Fill)
+                .width(Length::Fill)
+                .into()
+        } else {
+            row![widget::divider::vertical::default(), pane_grid,]
+                .height(Length::Fill)
+                .width(Length::Fill)
+                .into()
+        }
     }
 }
 
