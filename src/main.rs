@@ -987,15 +987,18 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
         &self,
         state: &Self::State,
         renderer: &Renderer,
-        _theme: &Theme,
+        theme: &Theme,
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
+        let cosmic = theme.cosmic();
+        let preview_color = cosmic.accent.base.into();
+        let shape_color = cosmic.on_bg_color().into();
         let stroke = Stroke::default()
-            .with_color(Color::from_rgb(0.2, 0.7, 1.0))
+            .with_color(shape_color)
             .with_width(2.5);
         let preview_stroke = Stroke::default()
-            .with_color(Color::from_rgba(0.2, 0.7, 1.0, 0.5))
+            .with_color(preview_color)
             .with_width(2.0);
         let committed = self.cache.draw(renderer, bounds.size(), |frame| {
             for shape in &self.shapes {
