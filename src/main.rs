@@ -843,33 +843,41 @@ impl Application for DrawingApp {
                 .align_y(Alignment::Start)
         };
 
-        let toolbar = column![
-            tool_btn("Select", Tool::Select),
-            tool_btn("Circle", Tool::Circle),
-            tool_btn("ArrowLine", Tool::ArrowLine),
-            tool_btn("Rectangle", Tool::Rectangle),
-            tool_btn("RoundedRect", Tool::RoundedRect),
-            tool_btn("MultiPointCurve", Tool::MultiPointCurve),
-        ]
-        .spacing(8)
-        .padding([6, 12]);
-
         // 2. Resizable PaneGrid (Drawing Canvas + Text Editor)
         let pane_grid = PaneGrid::new(&self.panes, |_id, pane_kind, _is_maximized| {
             let content: Element<'_, Message> = match pane_kind {
                 PaneKind::Canvas => {
+                    let toolbar = column![
+                        tool_btn("Select", Tool::Select),
+                        tool_btn("Circle", Tool::Circle),
+                        tool_btn("ArrowLine", Tool::ArrowLine),
+                        tool_btn("Rectangle", Tool::Rectangle),
+                        tool_btn("RoundedRect", Tool::RoundedRect),
+                        tool_btn("MultiPointCurve", Tool::MultiPointCurve),
+                    ]
+                    .spacing(8)
+                    .padding([6, 12]);
+
                     let drawing_canvas = Canvas::new(self)
                         .width(Length::Fixed(self.canvas_width * self.zoom))
                         .height(Length::Fixed(self.canvas_height * self.zoom));
 
-                    Scrollable::new(drawing_canvas)
+                    let scrolled_canvas = Scrollable::new(drawing_canvas)
                         .direction(scrollable::Direction::Both {
                             vertical: scrollable::Scrollbar::default(),
                             horizontal: scrollable::Scrollbar::default(),
                         })
                         .width(Length::Fill)
-                        .height(Length::Fill)
-                        .into()
+                        .height(Length::Fill);
+
+                    row![
+                        toolbar,
+                        widget::divider::vertical::default(),
+                        scrolled_canvas
+                    ]
+                    .height(Length::Fill)
+                    .width(Length::Fill)
+                    .into()
                 }
 
                 PaneKind::Editor => {
@@ -922,17 +930,7 @@ impl Application for DrawingApp {
         .spacing(4)
         .on_resize(10, Message::PaneResized);
 
-        if self.canvas_pane.is_some() {
-            row![toolbar, widget::divider::vertical::default(), pane_grid,]
-                .height(Length::Fill)
-                .width(Length::Fill)
-                .into()
-        } else {
-            row![widget::divider::vertical::default(), pane_grid,]
-                .height(Length::Fill)
-                .width(Length::Fill)
-                .into()
-        }
+        pane_grid.into()
     }
 }
 
