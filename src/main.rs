@@ -834,11 +834,11 @@ pub enum InteractionState {
         start: Point,
         current: Point,
     },
-    QuadraticStep1 {
+    ArrowLineStep1 {
         start: Point,
         end: Point,
     },
-    QuadraticStep2 {
+    ArrowLineStep2 {
         start: Point,
         end: Point,
         control: Point,
@@ -929,13 +929,13 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                     }
                     Tool::ArrowLine => match state {
                         InteractionState::Idle => {
-                            *state = InteractionState::QuadraticStep1 {
+                            *state = InteractionState::ArrowLineStep1 {
                                 start: cursor_pos,
                                 end: cursor_pos,
                             };
                             return Some(Action::request_redraw().and_capture());
                         }
-                        InteractionState::QuadraticStep2 { start, end, .. } => {
+                        InteractionState::ArrowLineStep2 { start, end, .. } => {
                             let shape = Shape::ArrowLine {
                                 start: *start,
                                 control: cursor_pos,
@@ -993,11 +993,11 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                         *current = cursor_pos;
                         return Some(Action::request_redraw().and_capture());
                     }
-                    InteractionState::QuadraticStep1 { end, .. } => {
+                    InteractionState::ArrowLineStep1 { end, .. } => {
                         *end = cursor_pos;
                         return Some(Action::request_redraw().and_capture());
                     }
-                    InteractionState::QuadraticStep2 { control, .. } => {
+                    InteractionState::ArrowLineStep2 { control, .. } => {
                         *control = cursor_pos;
                         return Some(Action::request_redraw().and_capture());
                     }
@@ -1025,8 +1025,8 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                         *state = InteractionState::Idle;
                         return Some(Action::publish(Message::AddShape(shape)).and_capture());
                     }
-                    InteractionState::QuadraticStep1 { start, end } => {
-                        *state = InteractionState::QuadraticStep2 {
+                    InteractionState::ArrowLineStep1 { start, end } => {
+                        *state = InteractionState::ArrowLineStep2 {
                             start: *start,
                             end: *end,
                             control: cursor_pos,
@@ -1152,10 +1152,10 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                 }
                 _ => {}
             },
-            InteractionState::QuadraticStep1 { start, end } => {
+            InteractionState::ArrowLineStep1 { start, end } => {
                 overlay.stroke(&Path::line(*start, *end), preview_stroke);
             }
-            InteractionState::QuadraticStep2 {
+            InteractionState::ArrowLineStep2 {
                 start,
                 end,
                 control,
