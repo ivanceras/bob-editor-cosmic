@@ -6,7 +6,7 @@ use cosmic::iced::widget::canvas::{self, Canvas, Event, Frame, Geometry, Path, S
 use cosmic::iced::widget::pane_grid::{self, PaneGrid};
 use cosmic::iced::widget::scrollable::{self, Scrollable};
 use cosmic::iced::widget::text_editor;
-use cosmic::iced::{Color, Length, Point, Rectangle, Size, Vector, Radius};
+use cosmic::iced::{Color, Length, Point, Radius, Rectangle, Size, Vector};
 use cosmic::widget::canvas::{Event as CanvasEvent, LineCap, LineDash, LineJoin, Program};
 use cosmic::widget::menu::{self, Item as MenuItem, Tree as MenuTree};
 use cosmic::widget::RcElementWrapper;
@@ -24,6 +24,7 @@ enum Tool {
     Rectangle,
     RoundedRect,
     CurvePath,
+    QuadraticCurve,
 }
 
 // ============================================================================
@@ -70,7 +71,15 @@ impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
                 let path = Path::rounded_rectangle(
                     Point::new(pad, pad),
                     Size::new(bounds.width - pad * 2.0, bounds.height - pad * 2.0),
-                    Radius::new(4.0)
+                    Radius::new(4.0),
+                );
+                let stroke = Stroke::default().with_color(color).with_width(1.75);
+                frame.stroke(&path, stroke);
+            }
+            Tool::QuadraticCurve => {
+                let path = Path::line(
+                    Point::new(pad, pad),
+                    Point::new(bounds.width - pad * 2.0, bounds.height - pad * 2.0),
                 );
                 let stroke = Stroke::default().with_color(color).with_width(1.75);
                 frame.stroke(&path, stroke);
@@ -100,9 +109,23 @@ impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
 
 #[derive(Debug, Clone)]
 enum Shape {
-    Circle { center: Point, radius: f32 },
-    Rectangle { top_left: Point, size: Size, is_round: bool },
-    CurvePath { points: Vec<Point> },
+    Circle {
+        center: Point,
+        radius: f32,
+    },
+    Rectangle {
+        top_left: Point,
+        size: Size,
+        is_round: bool,
+    },
+    QuadraticCurve {
+        start: Point,
+        control: Point,
+        end: Point,
+    },
+    CurvePath {
+        points: Vec<Point>,
+    },
 }
 
 impl Shape {
@@ -116,16 +139,28 @@ impl Shape {
                     frame.stroke(&circle, stroke);
                 }
             }
-            Shape::Rectangle { top_left, size, is_round } => {
+            Shape::Rectangle {
+                top_left,
+                size,
+                is_round,
+            } => {
                 if size.width > 0.5 && size.height > 0.5 {
-                    if *is_round{
+                    if *is_round {
                         let rect = Path::rounded_rectangle(*top_left, *size, Radius::new(10.0));
                         frame.stroke(&rect, stroke);
-                    }else{
+                    } else {
                         let rect = Path::rectangle(*top_left, *size);
                         frame.stroke(&rect, stroke);
                     }
                 }
+            }
+            Shape::QuadraticCurve {
+                start,
+                control,
+                end,
+            } => {
+                let rect = Path::rectangle(*start, (*end - *start).into());
+                frame.stroke(&rect, stroke);
             }
             Shape::CurvePath { points } => {
                 if points.len() >= 2 {
@@ -432,6 +467,7 @@ impl Application for DrawingApp {
             .spacing(8)
             .align_x(cosmic::iced::Alignment::Start)
             .push(tool_btn("Circle", Tool::Circle))
+            .push(tool_btn("ArrowLine", Tool::QuadraticCurve))
             .push(tool_btn("Rectangle", Tool::Rectangle))
             .push(tool_btn("RoundedRect", Tool::RoundedRect))
             .push(tool_btn("Curve Path", Tool::CurvePath));
@@ -529,6 +565,7 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
                         size: Size::ZERO,
                         is_round: true,
                     },
+                    Tool::QuadraticCurve => todo!(),
                     Tool::CurvePath => Shape::CurvePath {
                         points: vec![cursor_pos],
                     },
@@ -543,12 +580,17 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
                         *center = start;
                         *radius = start.distance(cursor_pos);
                     }
-                    Shape::Rectangle { top_left, size, is_round } => {
+                    Shape::Rectangle {
+                        top_left,
+                        size,
+                        is_round,
+                    } => {
                         top_left.x = start.x.min(cursor_pos.x);
                         top_left.y = start.y.min(cursor_pos.y);
                         size.width = (cursor_pos.x - start.x).abs();
                         size.height = (cursor_pos.y - start.y).abs();
                     }
+                    Shape::QuadraticCurve{..} => todo!(),
                     Shape::CurvePath { points } => {
                         if points
                             .last()
