@@ -1,16 +1,17 @@
 use std::collections::HashMap;
 
 use cosmic::app::{Core, Settings, Task};
+use cosmic::iced::keyboard::{self, Key};
 use cosmic::iced::mouse::{self, Cursor};
-use cosmic::iced::widget::canvas::{self, Canvas, Event, Frame, Geometry, Path, Stroke};
+use cosmic::iced::widget::canvas::{self, Action, Canvas, Event, Frame, Geometry, Path, Stroke};
 use cosmic::iced::widget::pane_grid::{self, PaneGrid};
 use cosmic::iced::widget::scrollable::{self, Scrollable};
 use cosmic::iced::widget::text_editor;
-use cosmic::iced::{Color, Length, Point, Radius, Rectangle, Size, Vector};
+use cosmic::iced::{Alignment, Color, Length, Point, Radius, Rectangle, Size, Vector};
 use cosmic::widget::canvas::{Event as CanvasEvent, LineCap, LineDash, LineJoin, Program};
 use cosmic::widget::menu::{self, Item as MenuItem, Tree as MenuTree};
 use cosmic::widget::RcElementWrapper;
-use cosmic::widget::{self, button, column, container, row, text, text_input};
+use cosmic::widget::{self, button, column, container, row, text, text_input, tooltip};
 use cosmic::{Application, Element, Renderer, Theme};
 
 fn main() -> cosmic::iced::Result {
@@ -19,12 +20,13 @@ fn main() -> cosmic::iced::Result {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Tool {
+pub enum Tool {
+    Select,
     Circle,
     Rectangle,
     RoundedRect,
-    CurvePath,
     QuadraticCurve,
+    MultiPointCurve,
 }
 
 // ============================================================================
@@ -53,6 +55,12 @@ impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
         let color = Color::from(theme.cosmic().on_bg_color());
 
         let stroke = match self.tool {
+            Tool::Select => {
+                let center = Point::new(bounds.width / 2.0, bounds.height / 2.0);
+                let radius = (bounds.width.min(bounds.height) / 2.0) - 2.5;
+                let stroke = Stroke::default().with_color(color).with_width(1.75);
+                frame.stroke(&Path::circle(center, radius), stroke);
+            }
             Tool::Circle => {
                 let center = Point::new(bounds.width / 2.0, bounds.height / 2.0);
                 let radius = (bounds.width.min(bounds.height) / 2.0) - 2.5;
@@ -84,7 +92,7 @@ impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
                 let stroke = Stroke::default().with_color(color).with_width(1.75);
                 frame.stroke(&path, stroke);
             }
-            Tool::CurvePath => {
+            Tool::MultiPointCurve => {
                 let stroke = Stroke {
                     style: color.into(),
                     width: 1.75,
@@ -123,35 +131,29 @@ enum Shape {
         control: Point,
         end: Point,
     },
-    CurvePath {
+    MultiPointCurve {
         points: Vec<Point>,
     },
 }
 
 impl Shape {
-    fn draw(&self, frame: &mut Frame, color: Color) {
-        let stroke = Stroke::default().with_width(2.5).with_color(color);
-
+    fn draw(&self, frame: &mut Frame, stroke: Stroke) {
         match self {
             Shape::Circle { center, radius } => {
-                if *radius > 0.5 {
-                    let circle = Path::circle(*center, *radius);
-                    frame.stroke(&circle, stroke);
-                }
+                frame.stroke(&Path::circle(*center, *radius), stroke);
             }
             Shape::Rectangle {
                 top_left,
                 size,
                 is_round,
             } => {
-                if size.width > 0.5 && size.height > 0.5 {
-                    if *is_round {
-                        let rect = Path::rounded_rectangle(*top_left, *size, Radius::new(10.0));
-                        frame.stroke(&rect, stroke);
-                    } else {
-                        let rect = Path::rectangle(*top_left, *size);
-                        frame.stroke(&rect, stroke);
-                    }
+                if *is_round {
+                    frame.stroke(
+                        &Path::rounded_rectangle(*top_left, *size, Radius::new(10.0)),
+                        stroke,
+                    );
+                } else {
+                    frame.stroke(&Path::rectangle(*top_left, *size), stroke);
                 }
             }
             Shape::QuadraticCurve {
@@ -159,13 +161,21 @@ impl Shape {
                 control,
                 end,
             } => {
-                let rect = Path::rectangle(*start, (*end - *start).into());
-                frame.stroke(&rect, stroke);
+                let path = Path::new(|builder| {
+                    builder.move_to(*start);
+                    builder.quadratic_curve_to(*control, *end);
+                });
+                frame.stroke(&path, stroke);
             }
-            Shape::CurvePath { points } => {
-                if points.len() >= 2 {
-                    let path = Path::new(|builder| {
-                        builder.move_to(points[0]);
+            Shape::MultiPointCurve { points } => {
+                if points.len() < 2 {
+                    return;
+                }
+                let path = Path::new(|builder| {
+                    builder.move_to(points[0]);
+                    if points.len() == 2 {
+                        builder.line_to(points[1]);
+                    } else {
                         for i in 1..points.len() - 1 {
                             let mid = Point::new(
                                 (points[i].x + points[i + 1].x) / 2.0,
@@ -176,9 +186,181 @@ impl Shape {
                         if let Some(&last) = points.last() {
                             builder.line_to(last);
                         }
-                    });
-                    frame.stroke(&path, stroke);
+                    }
+                });
+                frame.stroke(&path, stroke);
+            }
+        }
+    }
+
+    /// Returns draggable handle positions for the shape
+    fn handles(&self) -> Vec<Point> {
+        match self {
+            Shape::Circle { center, radius } => {
+                vec![
+                    *center,                                 // 0: Center (move)
+                    Point::new(center.x, center.y - radius), // 1: Top
+                    Point::new(center.x + radius, center.y), // 2: Right
+                    Point::new(center.x, center.y + radius), // 3: Bottom
+                    Point::new(center.x - radius, center.y), // 4: Left
+                ]
+            }
+            Shape::Rectangle {
+                top_left,
+                size,
+                is_round,
+            } => {
+                let left = top_left.x;
+                let top = top_left.y;
+                let right = left + size.width;
+                let bottom = top + size.height;
+                vec![
+                    Point::new(left, top),     // 0: Top-Left
+                    Point::new(right, top),    // 1: Top-Right
+                    Point::new(right, bottom), // 2: Bottom-Right
+                    Point::new(left, bottom),  // 3: Bottom-Left
+                ]
+            }
+            Shape::QuadraticCurve {
+                start,
+                control,
+                end,
+            } => vec![*start, *control, *end],
+            Shape::MultiPointCurve { points } => points.clone(),
+        }
+    }
+
+    /// Updates a specific handle position by index
+    fn move_handle(&mut self, handle_idx: usize, new_pos: Point) {
+        match self {
+            Shape::Circle { center, radius } => {
+                if handle_idx == 0 {
+                    *center = new_pos;
+                } else if (1..=4).contains(&handle_idx) {
+                    *radius = center.distance(new_pos).max(4.0);
                 }
+            }
+            Shape::Rectangle {
+                top_left,
+                size,
+                is_round,
+            } => {
+                let left = top_left.x;
+                let top = top_left.y;
+                let right = left + size.width;
+                let bottom = top + size.height;
+
+                // Anchor the corner opposite to the dragged handle
+                let anchor = match handle_idx {
+                    0 => Point::new(right, bottom), // Dragging Top-Left -> anchor Bottom-Right
+                    1 => Point::new(left, bottom),  // Dragging Top-Right -> anchor Bottom-Left
+                    2 => Point::new(left, top),     // Dragging Bottom-Right -> anchor Top-Left
+                    3 => Point::new(right, top),    // Dragging Bottom-Left -> anchor Top-Right
+                    _ => return,
+                };
+
+                *top_left = Point::new(anchor.x.min(new_pos.x), anchor.y.min(new_pos.y));
+                *size = Size::new(
+                    (anchor.x - new_pos.x).abs().max(4.0),
+                    (anchor.y - new_pos.y).abs().max(4.0),
+                );
+            }
+            Shape::QuadraticCurve {
+                start,
+                control,
+                end,
+            } => match handle_idx {
+                0 => *start = new_pos,
+                1 => *control = new_pos,
+                2 => *end = new_pos,
+                _ => {}
+            },
+            Shape::MultiPointCurve { points } => {
+                if let Some(pt) = points.get_mut(handle_idx) {
+                    *pt = new_pos;
+                }
+            }
+        }
+    }
+
+    /// Translates the entire shape by delta
+    fn translate(&mut self, delta: Vector) {
+        match self {
+            Shape::Circle { center, .. } => {
+                *center = *center + delta;
+            }
+            Shape::Rectangle { top_left, .. } => {
+                *top_left = *top_left + delta;
+            }
+            Shape::QuadraticCurve {
+                start,
+                control,
+                end,
+            } => {
+                *start = *start + delta;
+                *control = *control + delta;
+                *end = *end + delta;
+            }
+            Shape::MultiPointCurve { points } => {
+                for pt in points {
+                    *pt = *pt + delta;
+                }
+            }
+        }
+    }
+
+    /// Hit-testing within a pixel tolerance
+    fn hit_test(&self, p: Point, tolerance: f32) -> bool {
+        match self {
+            Shape::Circle { center, radius } => {
+                (center.distance(p) - *radius).abs() <= tolerance || center.distance(p) <= tolerance
+            }
+            Shape::Rectangle {
+                top_left,
+                size,
+                is_round,
+            } => {
+                let r = *top_left;
+                let right = r.x + size.width;
+                let bottom = r.y + size.height;
+
+                let near_horiz = (p.x >= r.x - tolerance && p.x <= right + tolerance)
+                    && ((p.y - r.y).abs() <= tolerance || (p.y - bottom).abs() <= tolerance);
+                let near_vert = (p.y >= r.y - tolerance && p.y <= bottom + tolerance)
+                    && ((p.x - r.x).abs() <= tolerance || (p.x - right).abs() <= tolerance);
+
+                near_horiz || near_vert
+            }
+            Shape::QuadraticCurve {
+                start,
+                control,
+                end,
+            } => hit_test_quadratic(*start, *control, *end, p, tolerance),
+            Shape::MultiPointCurve { points } => {
+                if points.len() < 2 {
+                    return false;
+                }
+                if points.len() == 2 {
+                    return dist_to_segment(p, points[0], points[1]) <= tolerance;
+                }
+
+                let mut start = points[0];
+                for i in 1..points.len() - 1 {
+                    let mid = Point::new(
+                        (points[i].x + points[i + 1].x) / 2.0,
+                        (points[i].y + points[i + 1].y) / 2.0,
+                    );
+                    if hit_test_quadratic(start, points[i], mid, p, tolerance) {
+                        return true;
+                    }
+                    start = mid;
+                }
+                if let Some(&last) = points.last() {
+                    if dist_to_segment(p, start, last) <= tolerance {
+                        return true;
+                    }
+                }
+                false
             }
         }
     }
@@ -225,7 +407,11 @@ pub enum PaneKind {
 #[derive(Debug, Clone)]
 enum Message {
     SelectTool(Tool),
+    SelectShape(Option<usize>),
+    UpdateShape(usize, Shape),
     AddShape(Shape),
+    DeleteSelected,
+    ClearCanvas,
     WidthInput(String),
     HeightInput(String),
     ApplyCanvasSize,
@@ -258,6 +444,7 @@ struct DrawingApp {
     editor_content: text_editor::Content,
     // Side-by-side panes state
     panes: pane_grid::State<PaneKind>,
+    selected_shape: Option<usize>,
 }
 
 impl Application for DrawingApp {
@@ -284,7 +471,7 @@ impl Application for DrawingApp {
 
         let app = Self {
             core,
-            active_tool: Tool::CurvePath,
+            active_tool: Tool::Circle,
             shapes: Vec::new(),
             redo_stack: Vec::new(),
             canvas_width: default_w,
@@ -298,6 +485,7 @@ impl Application for DrawingApp {
                 "Welcome to COSMIC Sketch & Notes!\n\nDraw on the left, type your notes on the right.",
             ),
             panes,
+            selected_shape: None,
         };
 
         (app, Task::none())
@@ -358,6 +546,18 @@ impl Application for DrawingApp {
         match message {
             Message::SelectTool(tool) => {
                 self.active_tool = tool;
+                if tool != Tool::Select {
+                    self.selected_shape = None;
+                }
+            }
+            Message::SelectShape(idx) => {
+                self.selected_shape = idx;
+            }
+            Message::UpdateShape(idx, shape) => {
+                if let Some(target) = self.shapes.get_mut(idx) {
+                    *target = shape;
+                    self.cache.clear();
+                }
             }
             Message::AddShape(shape) => {
                 self.shapes.push(shape);
@@ -389,6 +589,19 @@ impl Application for DrawingApp {
                 self.width_input = "1200".to_string();
                 self.height_input = "900".to_string();
                 self.zoom = 1.0;
+                self.cache.clear();
+            }
+            Message::DeleteSelected => {
+                if let Some(idx) = self.selected_shape.take() {
+                    if idx < self.shapes.len() {
+                        self.shapes.remove(idx);
+                        self.cache.clear();
+                    }
+                }
+            }
+            Message::ClearCanvas => {
+                self.shapes.clear();
+                self.selected_shape = None;
                 self.cache.clear();
             }
             Message::Quit => {
@@ -447,12 +660,12 @@ impl Application for DrawingApp {
 
             let content = row::with_capacity(2)
                 .push(icon)
-                .push(text(label))
                 .spacing(8)
                 .align_y(cosmic::iced::Alignment::Center);
 
             let mut btn = button::custom(content)
                 .on_press(Message::SelectTool(tool))
+                .name(label)
                 .padding([6, 12]);
 
             if self.active_tool == tool {
@@ -460,17 +673,26 @@ impl Application for DrawingApp {
             } else {
                 btn = btn.class(cosmic::theme::Button::Standard);
             }
-            btn
+
+            let btn_with_tooltip = tooltip(btn, text(label), tooltip::Position::Right);
+
+            container(btn_with_tooltip)
+                .width(Length::Shrink)
+                .height(Length::Shrink)
+                .align_x(Alignment::Start)
+                .align_y(Alignment::Start)
         };
 
-        let toolbar = column::with_capacity(11)
-            .spacing(8)
-            .align_x(cosmic::iced::Alignment::Start)
-            .push(tool_btn("Circle", Tool::Circle))
-            .push(tool_btn("ArrowLine", Tool::QuadraticCurve))
-            .push(tool_btn("Rectangle", Tool::Rectangle))
-            .push(tool_btn("RoundedRect", Tool::RoundedRect))
-            .push(tool_btn("Curve Path", Tool::CurvePath));
+        let toolbar = column![
+            tool_btn("Select", Tool::Select),
+            tool_btn("Circle", Tool::Circle),
+            tool_btn("ArrowLine", Tool::QuadraticCurve),
+            tool_btn("Rectangle", Tool::Rectangle),
+            tool_btn("RoundedRect", Tool::RoundedRect),
+            tool_btn("MultiPointCurve", Tool::MultiPointCurve),
+        ]
+        .spacing(8)
+        .padding([6, 12]);
 
         // 2. Resizable PaneGrid (Drawing Canvas + Text Editor)
         let pane_grid = PaneGrid::new(&self.panes, |_id, pane_kind, _is_maximized| {
@@ -517,161 +739,420 @@ impl Application for DrawingApp {
             .into()
     }
 }
-#[derive(Default)]
-struct Interaction {
-    drawing_shape: Option<Shape>,
-    drag_start: Option<Point>,
+
+#[derive(Debug, Clone)]
+pub enum EditDrag {
+    Handle {
+        shape_idx: usize,
+        handle_idx: usize,
+    },
+    MoveShape {
+        shape_idx: usize,
+        last_cursor: Point,
+    },
+}
+
+#[derive(Debug, Default)]
+pub enum InteractionState {
+    #[default]
+    Idle,
+    DraggingShape {
+        start: Point,
+        current: Point,
+    },
+    QuadraticStep1 {
+        start: Point,
+        end: Point,
+    },
+    QuadraticStep2 {
+        start: Point,
+        end: Point,
+        control: Point,
+    },
+    MultiPoint {
+        points: Vec<Point>,
+        cursor: Point,
+    },
+    Editing(EditDrag),
 }
 
 impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
-    type State = Interaction;
+    type State = InteractionState;
     fn update(
         &self,
         state: &mut Self::State,
         event: &Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
-    ) -> Option<canvas::Action<Message>> {
-        let raw_pos = cursor.position_in(bounds)?;
-        // Convert screen coordinates back to unscaled canvas space
-        let cursor_pos = Point::new(raw_pos.x / self.zoom, raw_pos.y / self.zoom);
-        match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                state.drag_start = Some(cursor_pos);
-                state.drawing_shape = Some(match self.active_tool {
-                    Tool::Circle => Shape::Circle {
-                        center: cursor_pos,
-                        radius: 0.0,
-                    },
-                    Tool::Rectangle => Shape::Rectangle {
-                        top_left: cursor_pos,
-                        size: Size::ZERO,
-                        is_round: false,
-                    },
-                    Tool::RoundedRect => Shape::Rectangle {
-                        top_left: cursor_pos,
-                        size: Size::ZERO,
-                        is_round: true,
-                    },
-                    Tool::QuadraticCurve => todo!(),
-                    Tool::CurvePath => Shape::CurvePath {
-                        points: vec![cursor_pos],
-                    },
-                });
-                Some(canvas::Action::request_redraw().and_capture())
-            }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                let start = state.drag_start?;
-                let active = state.drawing_shape.as_mut()?;
-                match active {
-                    Shape::Circle { center, radius } => {
-                        *center = start;
-                        *radius = start.distance(cursor_pos);
+    ) -> Option<Action<Message>> {
+        // Keyboard shortcuts: Enter finishes multi-point curve; Delete/Backspace removes selected shape
+        if let Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) = event {
+            if matches!(key, Key::Named(keyboard::key::Named::Enter)) {
+                if let InteractionState::MultiPoint { points, .. } = state {
+                    let pts = std::mem::take(points);
+                    *state = InteractionState::Idle;
+                    if pts.len() >= 2 {
+                        return Some(
+                            Action::publish(Message::AddShape(Shape::MultiPointCurve {
+                                points: pts,
+                            }))
+                            .and_capture(),
+                        );
                     }
-                    Shape::Rectangle {
-                        top_left,
-                        size,
-                        is_round,
-                    } => {
-                        top_left.x = start.x.min(cursor_pos.x);
-                        top_left.y = start.y.min(cursor_pos.y);
-                        size.width = (cursor_pos.x - start.x).abs();
-                        size.height = (cursor_pos.y - start.y).abs();
-                    }
-                    Shape::QuadraticCurve { .. } => todo!(),
-                    Shape::CurvePath { points } => {
-                        if points
-                            .last()
-                            .map_or(true, |last| last.distance(cursor_pos) > 2.0)
-                        {
-                            points.push(cursor_pos);
-                        }
-                    }
+                    return Some(Action::request_redraw().and_capture());
                 }
-                Some(canvas::Action::request_redraw().and_capture())
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                state.drag_start = None;
-                if let Some(finished_shape) = state.drawing_shape.take() {
-                    return Some(
-                        canvas::Action::publish(Message::AddShape(finished_shape)).and_capture(),
-                    );
-                }
-                None
+            if matches!(
+                key,
+                Key::Named(keyboard::key::Named::Delete | keyboard::key::Named::Backspace)
+            ) && self.selected_shape.is_some()
+            {
+                *state = InteractionState::Idle;
+                return Some(Action::publish(Message::DeleteSelected).and_capture());
             }
-            _ => None,
         }
+        let cursor_pos = cursor.position_in(bounds)?;
+        match event {
+            Event::Mouse(mouse_event) => match mouse_event {
+                mouse::Event::ButtonPressed(mouse::Button::Left) => match self.active_tool {
+                    Tool::Select => {
+                        // 1. Check if clicking any handle on the selected shape
+                        if let Some(sel_idx) = self.selected_shape {
+                            if let Some(shape) = self.shapes.get(sel_idx) {
+                                for (h_idx, handle) in shape.handles().iter().enumerate() {
+                                    if handle.distance(cursor_pos) <= 9.0 {
+                                        *state = InteractionState::Editing(EditDrag::Handle {
+                                            shape_idx: sel_idx,
+                                            handle_idx: h_idx,
+                                        });
+                                        return Some(Action::request_redraw().and_capture());
+                                    }
+                                }
+                            }
+                        }
+                        // 2. Check if clicking any shape body (topmost first)
+                        for (idx, shape) in self.shapes.iter().enumerate().rev() {
+                            if shape.hit_test(cursor_pos, 8.0) {
+                                *state = InteractionState::Editing(EditDrag::MoveShape {
+                                    shape_idx: idx,
+                                    last_cursor: cursor_pos,
+                                });
+                                return Some(
+                                    Action::publish(Message::SelectShape(Some(idx))).and_capture(),
+                                );
+                            }
+                        }
+                        // 3. Clicked empty space -> deselect
+                        *state = InteractionState::Idle;
+                        return Some(Action::publish(Message::SelectShape(None)).and_capture());
+                    }
+                    Tool::Circle | Tool::Rectangle | Tool::RoundedRect => {
+                        *state = InteractionState::DraggingShape {
+                            start: cursor_pos,
+                            current: cursor_pos,
+                        };
+                        return Some(Action::request_redraw().and_capture());
+                    }
+                    Tool::QuadraticCurve => match state {
+                        InteractionState::Idle => {
+                            *state = InteractionState::QuadraticStep1 {
+                                start: cursor_pos,
+                                end: cursor_pos,
+                            };
+                            return Some(Action::request_redraw().and_capture());
+                        }
+                        InteractionState::QuadraticStep2 { start, end, .. } => {
+                            let shape = Shape::QuadraticCurve {
+                                start: *start,
+                                control: cursor_pos,
+                                end: *end,
+                            };
+                            *state = InteractionState::Idle;
+                            return Some(Action::publish(Message::AddShape(shape)).and_capture());
+                        }
+                        _ => {}
+                    },
+                    Tool::MultiPointCurve => match state {
+                        InteractionState::MultiPoint { points, .. } => {
+                            points.push(cursor_pos);
+                            return Some(Action::request_redraw().and_capture());
+                        }
+                        _ => {
+                            *state = InteractionState::MultiPoint {
+                                points: vec![cursor_pos],
+                                cursor: cursor_pos,
+                            };
+                            return Some(Action::request_redraw().and_capture());
+                        }
+                    },
+                },
+                mouse::Event::CursorMoved { .. } => match state {
+                    InteractionState::Editing(edit) => match edit {
+                        EditDrag::Handle {
+                            shape_idx,
+                            handle_idx,
+                        } => {
+                            if let Some(mut updated) = self.shapes.get(*shape_idx).cloned() {
+                                updated.move_handle(*handle_idx, cursor_pos);
+                                return Some(
+                                    Action::publish(Message::UpdateShape(*shape_idx, updated))
+                                        .and_capture(),
+                                );
+                            }
+                        }
+                        EditDrag::MoveShape {
+                            shape_idx,
+                            last_cursor,
+                        } => {
+                            let delta = cursor_pos - *last_cursor;
+                            *last_cursor = cursor_pos;
+                            if let Some(mut updated) = self.shapes.get(*shape_idx).cloned() {
+                                updated.translate(delta);
+                                return Some(
+                                    Action::publish(Message::UpdateShape(*shape_idx, updated))
+                                        .and_capture(),
+                                );
+                            }
+                        }
+                    },
+                    InteractionState::DraggingShape { current, .. } => {
+                        *current = cursor_pos;
+                        return Some(Action::request_redraw().and_capture());
+                    }
+                    InteractionState::QuadraticStep1 { end, .. } => {
+                        *end = cursor_pos;
+                        return Some(Action::request_redraw().and_capture());
+                    }
+                    InteractionState::QuadraticStep2 { control, .. } => {
+                        *control = cursor_pos;
+                        return Some(Action::request_redraw().and_capture());
+                    }
+                    InteractionState::MultiPoint { cursor, .. } => {
+                        *cursor = cursor_pos;
+                        return Some(Action::request_redraw().and_capture());
+                    }
+                    InteractionState::Idle => {}
+                },
+                mouse::Event::ButtonReleased(mouse::Button::Left) => match state {
+                    InteractionState::Editing(_) => {
+                        *state = InteractionState::Idle;
+                        return Some(Action::request_redraw().and_capture());
+                    }
+                    InteractionState::DraggingShape { start, current } => {
+                        let shape = match self.active_tool {
+                            Tool::Circle => Shape::Circle {
+                                center: *start,
+                                radius: start.distance(*current),
+                            },
+                            Tool::Rectangle => make_rect(*start, *current, false),
+                            Tool::RoundedRect => make_rect(*start, *current, true),
+                            _ => unreachable!(),
+                        };
+                        *state = InteractionState::Idle;
+                        return Some(Action::publish(Message::AddShape(shape)).and_capture());
+                    }
+                    InteractionState::QuadraticStep1 { start, end } => {
+                        *state = InteractionState::QuadraticStep2 {
+                            start: *start,
+                            end: *end,
+                            control: cursor_pos,
+                        };
+                        return Some(Action::request_redraw().and_capture());
+                    }
+                    _ => {}
+                },
+                // Right-click also finishes a multi-point curve
+                mouse::Event::ButtonPressed(mouse::Button::Right) => {
+                    if let InteractionState::MultiPoint { points, .. } = state {
+                        let pts = std::mem::take(points);
+                        *state = InteractionState::Idle;
+                        if pts.len() >= 2 {
+                            return Some(
+                                Action::publish(Message::AddShape(Shape::MultiPointCurve {
+                                    points: pts,
+                                }))
+                                .and_capture(),
+                            );
+                        }
+                        return Some(Action::request_redraw().and_capture());
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        None
     }
     fn draw(
         &self,
         state: &Self::State,
         renderer: &Renderer,
-        theme: &Theme,
+        _theme: &Theme,
         bounds: Rectangle,
         _cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let cosmic = theme.cosmic();
-        let shape_color = cosmic.on_bg_color().into();
-        let in_progress_shape_color = cosmic.accent.base.into();
-        let mut grid_color: Color = cosmic.palette.neutral_6.into();
-        grid_color.a = grid_color.a * 0.2;
-
+        let stroke = Stroke::default()
+            .with_color(Color::from_rgb(0.2, 0.7, 1.0))
+            .with_width(2.5);
+        let preview_stroke = Stroke::default()
+            .with_color(Color::from_rgba(0.2, 0.7, 1.0, 0.5))
+            .with_width(2.0);
         let committed = self.cache.draw(renderer, bounds.size(), |frame| {
-            let bg = Path::rectangle(Point::ORIGIN, bounds.size());
-
-            let surface_bg: Color = cosmic.primary(true).base.into();
-            frame.fill(&bg, surface_bg);
-
-            frame.with_save(|frame| {
-                frame.scale(self.zoom);
-                if self.show_grid {
-                    let grid_stroke = Stroke::default().with_width(1.0).with_color(grid_color);
-
-                    let x_step = 10.0;
-                    let y_step = 20.0;
-                    let unscaled_w = bounds.width / self.zoom;
-                    let unscaled_h = bounds.height / self.zoom;
-                    let mut x = x_step;
-                    while x < unscaled_w {
-                        let line = Path::line(Point::new(x, 0.0), Point::new(x, unscaled_h));
-                        frame.stroke(&line, grid_stroke);
-                        x += x_step;
-                    }
-                    let mut y = y_step;
-                    while y < unscaled_h {
-                        let line = Path::line(Point::new(0.0, y), Point::new(unscaled_w, y));
-                        frame.stroke(&line, grid_stroke);
-                        y += y_step;
-                    }
-                }
-                for shape in &self.shapes {
-                    shape.draw(frame, shape_color);
-                }
-            });
-            frame.stroke(
-                &bg,
-                Stroke::default().with_width(1.0).with_color(grid_color),
-            );
+            for shape in &self.shapes {
+                shape.draw(frame, stroke);
+            }
         });
-        let mut preview_frame = Frame::new(renderer, bounds.size());
-        if let Some(in_progress) = &state.drawing_shape {
-            preview_frame.with_save(|frame| {
-                frame.scale(self.zoom);
-                in_progress.draw(frame, in_progress_shape_color);
-            });
+        let mut overlay = Frame::new(renderer, bounds.size());
+        if let Some(sel_idx) = self.selected_shape {
+            if let Some(shape) = self.shapes.get(sel_idx) {
+                let highlight = Stroke::default()
+                    .with_color(Color::from_rgb(1.0, 0.8, 0.2))
+                    .with_width(3.0);
+                shape.draw(&mut overlay, highlight);
+                let guide_stroke = Stroke::default()
+                    .with_color(Color::from_rgba(1.0, 0.8, 0.2, 0.45))
+                    .with_width(1.2);
+                match shape {
+                    Shape::Circle { center, radius } => {
+                        // Subtle crosshair connecting the 4 cardinal handles through center
+                        overlay.stroke(
+                            &Path::line(
+                                Point::new(center.x - radius, center.y),
+                                Point::new(center.x + radius, center.y),
+                            ),
+                            guide_stroke,
+                        );
+                        overlay.stroke(
+                            &Path::line(
+                                Point::new(center.x, center.y - radius),
+                                Point::new(center.x, center.y + radius),
+                            ),
+                            guide_stroke,
+                        );
+                    }
+                    Shape::QuadraticCurve {
+                        start,
+                        control,
+                        end,
+                    } => {
+                        overlay.stroke(&Path::line(*start, *control), guide_stroke);
+                        overlay.stroke(&Path::line(*control, *end), guide_stroke);
+                    }
+                    Shape::MultiPointCurve { points } => {
+                        for w in points.windows(2) {
+                            overlay.stroke(&Path::line(w[0], w[1]), guide_stroke);
+                        }
+                    }
+                    _ => {}
+                }
+                // Draw draggable handles
+                let handle_border = Stroke::default()
+                    .with_color(Color::from_rgb(0.1, 0.1, 0.1))
+                    .with_width(1.5);
+                for (h_idx, handle) in shape.handles().into_iter().enumerate() {
+                    let dot = Path::circle(handle, 5.5);
+                    // Tint the circle center handle slightly gold to distinguish move vs. resize
+                    let fill_color = if matches!(shape, Shape::Circle { .. }) && h_idx == 0 {
+                        Color::from_rgb(1.0, 0.85, 0.3)
+                    } else {
+                        Color::WHITE
+                    };
+                    overlay.fill(&dot, fill_color);
+                    overlay.stroke(&dot, handle_border);
+                }
+            }
         }
-        vec![committed, preview_frame.into_geometry()]
+        match state {
+            InteractionState::DraggingShape { start, current } => match self.active_tool {
+                Tool::Circle => {
+                    Shape::Circle {
+                        center: *start,
+                        radius: start.distance(*current),
+                    }
+                    .draw(&mut overlay, preview_stroke);
+                }
+                Tool::Rectangle => {
+                    make_rect(*start, *current, false).draw(&mut overlay, preview_stroke);
+                }
+                Tool::RoundedRect => {
+                    make_rect(*start, *current, true).draw(&mut overlay, preview_stroke);
+                }
+                _ => {}
+            },
+            InteractionState::QuadraticStep1 { start, end } => {
+                overlay.stroke(&Path::line(*start, *end), preview_stroke);
+            }
+            InteractionState::QuadraticStep2 {
+                start,
+                end,
+                control,
+            } => {
+                let s = Shape::QuadraticCurve {
+                    start: *start,
+                    control: *control,
+                    end: *end,
+                }
+                .draw(&mut overlay, preview_stroke);
+
+                let guide_stroke = Stroke::default()
+                    .with_color(Color::from_rgba(0.8, 0.8, 0.8, 0.4))
+                    .with_width(1.0);
+                overlay.stroke(&Path::line(*start, *control), guide_stroke);
+                overlay.stroke(&Path::line(*control, *end), guide_stroke);
+            }
+            InteractionState::MultiPoint { points, cursor } => {
+                let mut preview_pts = points.clone();
+                preview_pts.push(*cursor);
+
+                Shape::MultiPointCurve {
+                    points: preview_pts,
+                }
+                .draw(&mut overlay, preview_stroke);
+            }
+            InteractionState::Idle | InteractionState::Editing(_) => {}
+        }
+        vec![committed, overlay.into_geometry()]
     }
-    fn mouse_interaction(
-        &self,
-        _state: &Self::State,
-        bounds: Rectangle,
-        cursor: mouse::Cursor,
-    ) -> mouse::Interaction {
-        if cursor.is_over(bounds) {
-            mouse::Interaction::Crosshair
-        } else {
-            mouse::Interaction::default()
+}
+
+fn hit_test_quadratic(start: Point, control: Point, end: Point, p: Point, tolerance: f32) -> bool {
+    let steps = 20;
+    let mut prev = start;
+    for i in 1..=steps {
+        let t = i as f32 / steps as f32;
+        let mt = 1.0 - t;
+        let curr = Point::new(
+            mt * mt * start.x + 2.0 * mt * t * control.x + t * t * end.x,
+            mt * mt * start.y + 2.0 * mt * t * control.y + t * t * end.y,
+        );
+        if dist_to_segment(p, prev, curr) <= tolerance {
+            return true;
         }
+        prev = curr;
+    }
+    false
+}
+
+fn dist_to_segment(p: Point, a: Point, b: Point) -> f32 {
+    let ab = b - a;
+    let ap = p - a;
+    let len_sq = ab.x * ab.x + ab.y * ab.y;
+    if len_sq == 0.0 {
+        return a.distance(p);
+    }
+    let t = ((ap.x * ab.x + ap.y * ab.y) / len_sq).clamp(0.0, 1.0);
+    let proj = Point::new(a.x + t * ab.x, a.y + t * ab.y);
+    proj.distance(p)
+}
+
+fn make_rect(p1: Point, p2: Point, is_round: bool) -> Shape {
+    let x = p1.x.min(p2.x);
+    let y = p1.y.min(p2.y);
+    let width = (p1.x - p2.x).abs();
+    let height = (p1.y - p2.y).abs();
+    Shape::Rectangle {
+        top_left: Point::new(x, y),
+        size: Size::new(width, height),
+        is_round,
     }
 }
