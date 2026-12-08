@@ -7,6 +7,7 @@ use cosmic::iced::widget::canvas::{self, Action, Canvas, Event, Frame, Geometry,
 use cosmic::iced::widget::pane_grid::{self, PaneGrid};
 use cosmic::iced::widget::scrollable::{self, Scrollable};
 use cosmic::iced::widget::text_editor;
+use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::{
     Alignment, Background, Border, Color, Length, Point, Radius, Rectangle, Size, Vector,
 };
@@ -453,7 +454,7 @@ enum AppMenuAction {
     ZoomIn,
     ZoomOut,
     ZoomReset,
-    ToggleGrid,
+    ToggleWordWrap,
 }
 
 impl menu::action::MenuAction for AppMenuAction {
@@ -469,7 +470,7 @@ impl menu::action::MenuAction for AppMenuAction {
             AppMenuAction::ZoomIn => Message::ZoomIn,
             AppMenuAction::ZoomOut => Message::ZoomOut,
             AppMenuAction::ZoomReset => Message::ZoomReset,
-            AppMenuAction::ToggleGrid => Message::ToggleGrid,
+            AppMenuAction::ToggleWordWrap => Message::ToggleWordWrap,
         }
     }
 }
@@ -499,7 +500,7 @@ enum Message {
     ZoomIn,
     ZoomOut,
     ZoomReset,
-    ToggleGrid,
+    ToggleWordWrap,
     EditorAction(text_editor::Action),
     // PaneGrid resize message
     PaneResized(pane_grid::ResizeEvent),
@@ -515,7 +516,7 @@ struct DrawingApp {
     width_input: String,
     height_input: String,
     zoom: f32,
-    show_grid: bool,
+    word_wrap: bool,
     cache: canvas::Cache,
     editor_content: text_editor::Content,
     // Side-by-side panes state
@@ -555,7 +556,7 @@ impl Application for DrawingApp {
             width_input: default_w.to_string(),
             height_input: default_h.to_string(),
             zoom: 1.0,
-            show_grid: true,
+            word_wrap: true,
             cache: canvas::Cache::default(),
             editor_content: text_editor::Content::with_text(
                 "Welcome to COSMIC Sketch & Notes!\n\nDraw on the left, type your notes on the right.",
@@ -606,10 +607,10 @@ impl Application for DrawingApp {
                     MenuItem::Button("Reset Zoom (100%)", None, AppMenuAction::ZoomReset),
                     MenuItem::Divider,
                     MenuItem::CheckBox(
-                        "Show Grid",
+                        "Word Wrap",
                         None,
-                        self.show_grid,
-                        AppMenuAction::ToggleGrid,
+                        self.word_wrap,
+                        AppMenuAction::ToggleWordWrap,
                     ),
                 ],
             ),
@@ -712,8 +713,8 @@ impl Application for DrawingApp {
                 self.zoom = 1.0;
                 self.cache.clear();
             }
-            Message::ToggleGrid => {
-                self.show_grid = !self.show_grid;
+            Message::ToggleWordWrap => {
+                self.word_wrap = !self.word_wrap;
                 self.cache.clear();
             }
             Message::EditorAction(action) => {
@@ -789,11 +790,17 @@ impl Application for DrawingApp {
                 }
 
                 PaneKind::Editor => {
+                    let wrapping = if self.word_wrap{
+                        Wrapping::Word
+                    }else{
+                        Wrapping::None
+                    };
                     // 3. Right-Side Text Editor
                     let editor = text_editor(&self.editor_content)
                         .on_action(Message::EditorAction)
                         .height(Length::Fill)
                         .padding(0)
+                        .wrapping(wrapping)
                         .style(|theme: &Theme, status: text_editor::Status| {
                             let cosmic = theme.cosmic();
                             let mut style = text_editor::Style {
@@ -817,6 +824,7 @@ impl Application for DrawingApp {
 
                             style
                         });
+
 
                     container(editor)
                         .width(Length::Fill)
