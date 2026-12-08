@@ -476,15 +476,9 @@ impl Application for DrawingApp {
         let pane_grid = PaneGrid::new(&self.panes, |_id, pane_kind, _is_maximized| {
             let content: Element<'_, Message> = match pane_kind {
                 PaneKind::Canvas => {
-                    let drawing_canvas = Canvas::new(BoardProgram {
-                        active_tool: self.active_tool,
-                        shapes: &self.shapes,
-                        zoom: self.zoom,
-                        show_grid: self.show_grid,
-                        cache: &self.cache,
-                    })
-                    .width(Length::Fixed(self.canvas_width * self.zoom))
-                    .height(Length::Fixed(self.canvas_height * self.zoom));
+                    let drawing_canvas = Canvas::new(self)
+                        .width(Length::Fixed(self.canvas_width * self.zoom))
+                        .height(Length::Fixed(self.canvas_height * self.zoom));
 
                     Scrollable::new(drawing_canvas)
                         .direction(scrollable::Direction::Both {
@@ -528,14 +522,8 @@ struct Interaction {
     drawing_shape: Option<Shape>,
     drag_start: Option<Point>,
 }
-struct BoardProgram<'a> {
-    active_tool: Tool,
-    shapes: &'a [Shape],
-    zoom: f32,
-    show_grid: bool,
-    cache: &'a canvas::Cache,
-}
-impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
+
+impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
     type State = Interaction;
     fn update(
         &self,
@@ -590,7 +578,7 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
                         size.width = (cursor_pos.x - start.x).abs();
                         size.height = (cursor_pos.y - start.y).abs();
                     }
-                    Shape::QuadraticCurve{..} => todo!(),
+                    Shape::QuadraticCurve { .. } => todo!(),
                     Shape::CurvePath { points } => {
                         if points
                             .last()
@@ -656,7 +644,7 @@ impl<'a> canvas::Program<Message, Theme, Renderer> for BoardProgram<'a> {
                         y += y_step;
                     }
                 }
-                for shape in self.shapes {
+                for shape in &self.shapes {
                     shape.draw(frame, shape_color);
                 }
             });
