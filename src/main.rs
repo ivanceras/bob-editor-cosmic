@@ -7,7 +7,9 @@ use cosmic::iced::widget::canvas::{self, Action, Canvas, Event, Frame, Geometry,
 use cosmic::iced::widget::pane_grid::{self, PaneGrid};
 use cosmic::iced::widget::scrollable::{self, Scrollable};
 use cosmic::iced::widget::text_editor;
-use cosmic::iced::{Alignment, Color, Length, Point, Radius, Rectangle, Size, Vector};
+use cosmic::iced::{
+    Alignment, Background, Border, Color, Length, Point, Radius, Rectangle, Size, Vector,
+};
 use cosmic::widget::canvas::{Event as CanvasEvent, LineCap, LineDash, LineJoin, Program};
 use cosmic::widget::menu::{self, Item as MenuItem, Tree as MenuTree};
 use cosmic::widget::RcElementWrapper;
@@ -791,10 +793,33 @@ impl Application for DrawingApp {
                     let editor = text_editor(&self.editor_content)
                         .on_action(Message::EditorAction)
                         .height(Length::Fill)
-                        .padding(12);
+                        .padding(0)
+                        .style(|theme: &Theme, status: text_editor::Status| {
+                            let cosmic = theme.cosmic();
+                            let mut style = text_editor::Style {
+                                background: Background::Color(Color::TRANSPARENT),
+                                border: Border {
+                                    color: Color::TRANSPARENT,
+                                    width: 0.0,
+                                    radius: 0.0.into(),
+                                },
+                                placeholder: cosmic.background(true).on.into(),
+                                value: cosmic.background(true).on.into(),
+                                selection: cosmic.accent_color().into(),
+                            };
+
+                            if matches!(status, text_editor::Status::Disabled) {
+                                style.placeholder = Color {
+                                    a: 0.4,
+                                    ..style.placeholder
+                                };
+                            }
+
+                            style
+                        });
 
                     container(editor)
-                        .width(Length::FillPortion(1))
+                        .width(Length::Fill)
                         .height(Length::Fill)
                         .into()
                 }
