@@ -944,7 +944,12 @@ impl Application for DrawingApp {
                     .spacing(8)
                     .padding([6, 12]);
 
-                    let drawing_canvas = Canvas::new(self)
+                    let drawing_canvas = Canvas::new(DrawingCanvas{
+                        active_tool: &self.active_tool,
+                        shapes: &self.shapes,
+                        selected_shape: &self.selected_shape,
+                        cache: &self.cache,
+                    })
                         .width(Length::Fixed(self.canvas_width * self.zoom))
                         .height(Length::Fixed(self.canvas_height * self.zoom));
 
@@ -1066,7 +1071,14 @@ pub enum InteractionState {
     Editing(EditDrag),
 }
 
-impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
+struct DrawingCanvas<'a>{
+    active_tool: &'a Tool,
+    shapes: &'a [Shape],
+    selected_shape: &'a Option<usize>,
+    cache: &'a canvas::Cache,
+}
+
+impl<'a> canvas::Program<Message, Theme, Renderer> for DrawingCanvas<'a> {
     type State = InteractionState;
     fn update(
         &self,
@@ -1108,11 +1120,11 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                     Tool::Select => {
                         // 1. Check if clicking any handle on the selected shape
                         if let Some(sel_idx) = self.selected_shape {
-                            if let Some(shape) = self.shapes.get(sel_idx) {
+                            if let Some(shape) = self.shapes.get(*sel_idx) {
                                 for (h_idx, handle) in shape.handles().iter().enumerate() {
                                     if handle.distance(cursor_pos) <= 9.0 {
                                         *state = InteractionState::Editing(EditDrag::Handle {
-                                            shape_idx: sel_idx,
+                                            shape_idx: *sel_idx,
                                             handle_idx: h_idx,
                                         });
                                         return Some(Action::request_redraw().and_capture());
@@ -1287,13 +1299,13 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
         let stroke = Stroke::default().with_color(shape_color).with_width(2.5);
         let preview_stroke = Stroke::default().with_color(preview_color).with_width(2.0);
         let committed = self.cache.draw(renderer, bounds.size(), |frame| {
-            for shape in &self.shapes {
+            for shape in self.shapes.iter() {
                 shape.draw(frame, stroke);
             }
         });
         let mut overlay = Frame::new(renderer, bounds.size());
         if let Some(sel_idx) = self.selected_shape {
-            if let Some(shape) = self.shapes.get(sel_idx) {
+            if let Some(shape) = self.shapes.get(*sel_idx) {
                 let highlight = Stroke::default()
                     .with_color(Color::from_rgb(1.0, 0.8, 0.2))
                     .with_width(3.0);
