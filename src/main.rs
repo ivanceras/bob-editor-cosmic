@@ -445,7 +445,7 @@ impl Shape {
 
 /// Actions triggered by the File, Edit, and View menus
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AppMenuAction {
+enum MenuAction {
     NewCanvas,
     Quit,
     Undo,
@@ -459,22 +459,22 @@ enum AppMenuAction {
     ToggleCanvas,
 }
 
-impl menu::action::MenuAction for AppMenuAction {
+impl menu::action::MenuAction for MenuAction {
     type Message = Message;
 
     fn message(&self) -> Self::Message {
         match self {
-            AppMenuAction::NewCanvas => Message::NewCanvas,
-            AppMenuAction::Quit => Message::Quit,
-            AppMenuAction::Undo => Message::Undo,
-            AppMenuAction::Redo => Message::Redo,
-            AppMenuAction::Clear => Message::Clear,
-            AppMenuAction::ZoomIn => Message::ZoomIn,
-            AppMenuAction::ZoomOut => Message::ZoomOut,
-            AppMenuAction::ZoomReset => Message::ZoomReset,
-            AppMenuAction::ToggleWordWrap => Message::ToggleWordWrap,
-            AppMenuAction::ToggleEditor => Message::ToggleEditor,
-            AppMenuAction::ToggleCanvas => Message::ToggleCanvas,
+            MenuAction::NewCanvas => Message::NewCanvas,
+            MenuAction::Quit => Message::Quit,
+            MenuAction::Undo => Message::Undo,
+            MenuAction::Redo => Message::Redo,
+            MenuAction::Clear => Message::Clear,
+            MenuAction::ZoomIn => Message::ZoomIn,
+            MenuAction::ZoomOut => Message::ZoomOut,
+            MenuAction::ZoomReset => Message::ZoomReset,
+            MenuAction::ToggleWordWrap => Message::ToggleWordWrap,
+            MenuAction::ToggleEditor => Message::ToggleEditor,
+            MenuAction::ToggleCanvas => Message::ToggleCanvas,
         }
     }
 }
@@ -590,9 +590,9 @@ impl Application for DrawingApp {
             menu::items(
                 &key_binds,
                 vec![
-                    MenuItem::Button("New Canvas", None, AppMenuAction::NewCanvas),
+                    MenuItem::Button("New Canvas", None, MenuAction::NewCanvas),
                     MenuItem::Divider,
-                    MenuItem::Button("Quit", None, AppMenuAction::Quit),
+                    MenuItem::Button("Quit", None, MenuAction::Quit),
                 ],
             ),
         );
@@ -602,10 +602,10 @@ impl Application for DrawingApp {
             menu::items(
                 &key_binds,
                 vec![
-                    MenuItem::Button("Undo", None, AppMenuAction::Undo),
-                    MenuItem::Button("Redo", None, AppMenuAction::Redo),
+                    MenuItem::Button("Undo", None, MenuAction::Undo),
+                    MenuItem::Button("Redo", None, MenuAction::Redo),
                     MenuItem::Divider,
-                    MenuItem::Button("Clear Canvas", None, AppMenuAction::Clear),
+                    MenuItem::Button("Clear Canvas", None, MenuAction::Clear),
                 ],
             ),
         );
@@ -615,27 +615,27 @@ impl Application for DrawingApp {
             menu::items(
                 &key_binds,
                 vec![
-                    MenuItem::Button("Zoom In", None, AppMenuAction::ZoomIn),
-                    MenuItem::Button("Zoom Out", None, AppMenuAction::ZoomOut),
-                    MenuItem::Button("Reset Zoom (100%)", None, AppMenuAction::ZoomReset),
+                    MenuItem::Button("Zoom In", None, MenuAction::ZoomIn),
+                    MenuItem::Button("Zoom Out", None, MenuAction::ZoomOut),
+                    MenuItem::Button("Reset Zoom (100%)", None, MenuAction::ZoomReset),
                     MenuItem::Divider,
                     MenuItem::CheckBox(
                         "Editor",
                         None,
                         self.editor_pane.is_some(),
-                        AppMenuAction::ToggleEditor,
+                        MenuAction::ToggleEditor,
                     ),
                     MenuItem::CheckBox(
                         "Canvas",
                         None,
                         self.canvas_pane.is_some(),
-                        AppMenuAction::ToggleCanvas,
+                        MenuAction::ToggleCanvas,
                     ),
                     MenuItem::CheckBox(
                         "Word Wrap",
                         None,
                         self.word_wrap,
-                        AppMenuAction::ToggleWordWrap,
+                        MenuAction::ToggleWordWrap,
                     ),
                 ],
             ),
@@ -1206,23 +1206,6 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                     .with_color(Color::from_rgba(1.0, 0.8, 0.2, 0.45))
                     .with_width(1.2);
                 match shape {
-                    Shape::Circle { center, radius } => {
-                        // Subtle crosshair connecting the 4 cardinal handles through center
-                        overlay.stroke(
-                            &Path::line(
-                                Point::new(center.x - radius, center.y),
-                                Point::new(center.x + radius, center.y),
-                            ),
-                            guide_stroke,
-                        );
-                        overlay.stroke(
-                            &Path::line(
-                                Point::new(center.x, center.y - radius),
-                                Point::new(center.x, center.y + radius),
-                            ),
-                            guide_stroke,
-                        );
-                    }
                     Shape::ArrowLine {
                         start,
                         control,
