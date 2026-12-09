@@ -455,14 +455,10 @@ impl Shape {
 /// Actions triggered by the File, Edit, and View menus
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MenuAction {
-    NewCanvas,
     Quit,
     Undo,
     Redo,
     Clear,
-    ZoomIn,
-    ZoomOut,
-    ZoomReset,
     ToggleWordWrap,
     ToggleEditor,
     ToggleCanvas,
@@ -479,14 +475,10 @@ impl menu::action::MenuAction for MenuAction {
 
     fn message(&self) -> Self::Message {
         match self {
-            MenuAction::NewCanvas => Message::NewCanvas,
             MenuAction::Quit => Message::Quit,
             MenuAction::Undo => Message::Undo,
             MenuAction::Redo => Message::Redo,
             MenuAction::Clear => Message::Clear,
-            MenuAction::ZoomIn => Message::ZoomIn,
-            MenuAction::ZoomOut => Message::ZoomOut,
-            MenuAction::ZoomReset => Message::ZoomReset,
             MenuAction::ToggleWordWrap => Message::ToggleWordWrap,
             MenuAction::ToggleEditor => Message::ToggleEditor,
             MenuAction::ToggleCanvas => Message::ToggleCanvas,
@@ -513,18 +505,10 @@ enum Message {
     UpdateShape(usize, Shape),
     AddShape(Shape),
     DeleteSelected,
-    ClearCanvas,
-    WidthInput(String),
-    HeightInput(String),
-    ApplyCanvasSize,
-    NewCanvas,
     Quit,
     Undo,
     Redo,
     Clear,
-    ZoomIn,
-    ZoomOut,
-    ZoomReset,
     ToggleWordWrap,
     EditorAction(text_editor::Action),
     // PaneGrid resize message
@@ -550,8 +534,6 @@ struct DrawingApp {
     redo_stack: Vec<Shape>,
     canvas_width: f32,
     canvas_height: f32,
-    width_input: String,
-    height_input: String,
     zoom: f32,
     word_wrap: bool,
     cache: canvas::Cache,
@@ -613,8 +595,6 @@ impl Application for DrawingApp {
             redo_stack: Vec::new(),
             canvas_width: default_w,
             canvas_height: default_h,
-            width_input: default_w.to_string(),
-            height_input: default_h.to_string(),
             zoom: 1.0,
             word_wrap: true,
             cache: canvas::Cache::default(),
@@ -648,7 +628,6 @@ impl Application for DrawingApp {
             menu::items(
                 &key_binds,
                 vec![
-                    MenuItem::Button("New Canvas", None, MenuAction::NewCanvas),
                     MenuItem::Button("New", None, MenuAction::NewFile),
                     MenuItem::Button("Open", None, MenuAction::OpenFile),
                     MenuItem::Button("Save", None, MenuAction::SaveFile),
@@ -678,9 +657,6 @@ impl Application for DrawingApp {
             menu::items(
                 &key_binds,
                 vec![
-                    MenuItem::Button("Zoom In", None, MenuAction::ZoomIn),
-                    MenuItem::Button("Zoom Out", None, MenuAction::ZoomOut),
-                    MenuItem::Button("Reset Zoom (100%)", None, MenuAction::ZoomReset),
                     MenuItem::Divider,
                     MenuItem::CheckBox(
                         "Editor",
@@ -730,33 +706,6 @@ impl Application for DrawingApp {
                 self.redo_stack.clear();
                 self.cache.clear();
             }
-            Message::WidthInput(val) => {
-                self.width_input = val;
-            }
-            Message::HeightInput(val) => {
-                self.height_input = val;
-            }
-            Message::ApplyCanvasSize => {
-                if let Ok(w) = self.width_input.trim().parse::<f32>() {
-                    self.canvas_width = w.clamp(100.0, 8192.0);
-                }
-                if let Ok(h) = self.height_input.trim().parse::<f32>() {
-                    self.canvas_height = h.clamp(100.0, 8192.0);
-                }
-                self.width_input = self.canvas_width.to_string();
-                self.height_input = self.canvas_height.to_string();
-                self.cache.clear();
-            }
-            Message::NewCanvas => {
-                self.shapes.clear();
-                self.redo_stack.clear();
-                self.canvas_width = 1200.0;
-                self.canvas_height = 900.0;
-                self.width_input = "1200".to_string();
-                self.height_input = "900".to_string();
-                self.zoom = 1.0;
-                self.cache.clear();
-            }
             Message::DeleteSelected => {
                 if let Some(idx) = self.selected_shape.take() {
                     if idx < self.shapes.len() {
@@ -764,11 +713,6 @@ impl Application for DrawingApp {
                         self.cache.clear();
                     }
                 }
-            }
-            Message::ClearCanvas => {
-                self.shapes.clear();
-                self.selected_shape = None;
-                self.cache.clear();
             }
             Message::Quit => {
                 std::process::exit(0);
@@ -788,18 +732,6 @@ impl Application for DrawingApp {
             Message::Clear => {
                 self.shapes.clear();
                 self.redo_stack.clear();
-                self.cache.clear();
-            }
-            Message::ZoomIn => {
-                self.zoom = (self.zoom + 0.25).min(4.0);
-                self.cache.clear();
-            }
-            Message::ZoomOut => {
-                self.zoom = (self.zoom - 0.25).max(0.25);
-                self.cache.clear();
-            }
-            Message::ZoomReset => {
-                self.zoom = 1.0;
                 self.cache.clear();
             }
             Message::ToggleWordWrap => {
