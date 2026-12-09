@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use line::Line;
 
 mod line;
+mod file_dialog;
 
 fn main() -> cosmic::iced::Result {
     let settings = Settings::default().size(Size::new(1000.0, 750.0));
@@ -777,7 +778,11 @@ impl Application for DrawingApp {
                 self.cache.clear();
             }
             Message::EditorAction(action) => {
+                let is_edit = action.is_edit();
                 self.editor_content.perform(action);
+                if is_edit {
+                    self.is_dirty = true;
+                }
                 self.cache.clear();
             }
             Message::PaneResized(pane_grid::ResizeEvent { split, ratio }) => {
@@ -839,7 +844,7 @@ impl Application for DrawingApp {
             }
 
             Message::OpenFile => {
-                return Task::perform(open_file_dialog(), |res| {
+                return Task::perform(file_dialog::open_file_dialog(), |res| {
                     cosmic::action::app(Message::FileOpened(res))
                 });
             }
@@ -858,11 +863,11 @@ impl Application for DrawingApp {
             Message::SaveFile => {
                 let text = self.editor_content.text();
                 if let Some(path) = self.current_path.clone() {
-                    return Task::perform(write_file(path, text), |res| {
+                    return Task::perform(file_dialog::write_file(path, text), |res| {
                         cosmic::action::app(Message::FileSaved(res))
                     });
                 } else {
-                    return Task::perform(save_file_dialog(text, "Save File", "untitled.txt"), |res| {
+                    return Task::perform(file_dialog::save_file_dialog(text, "Save File", "untitled.txt"), |res| {
                         cosmic::action::app(Message::FileSaved(res))
                     });
                 }
@@ -879,7 +884,7 @@ impl Application for DrawingApp {
                     .to_string();
 
                 return Task::perform(
-                    save_file_dialog(text, "Save File As", default_name),
+                    file_dialog::save_file_dialog(text, "Save File As", default_name),
 
                     |res| cosmic::action::app(Message::FileSaved(res)),
                 );
@@ -887,7 +892,7 @@ impl Application for DrawingApp {
 
             Message::ExportFile => {
                 let text = self.editor_content.text();
-                return Task::perform(export_file_dialog(text), |res| {
+                return Task::perform(file_dialog::export_file_dialog(text), |res| {
                     cosmic::action::app(Message::FileExported(res))
                 });
             }
@@ -1002,9 +1007,10 @@ impl Application for DrawingApp {
                     // 3. Right-Side Text Editor
                     let editor = text_editor(&self.editor_content)
                         .on_action(Message::EditorAction)
-                        .height(Length::Shrink)
+                        .height(Length::Fill)
                         .padding(2)
                         .wrapping(wrapping)
+                        .font(Font::MONOSPACE)
                         .style(|theme: &Theme, status: text_editor::Status| {
                             let cosmic = theme.cosmic();
                             let mut style = text_editor::Style {
@@ -1029,11 +1035,16 @@ impl Application for DrawingApp {
                             style
                         });
 
-                    Scrollable::new(editor)
-                        .direction(scrollable::Direction::Both {
-                            vertical: scrollable::Scrollbar::default(),
-                            horizontal: scrollable::Scrollbar::default(),
-                        })
+                    //Scrollable::new(editor)
+                    //    .direction(scrollable::Direction::Both {
+                    //        vertical: scrollable::Scrollbar::default(),
+                    //        horizontal: scrollable::Scrollbar::default(),
+                    //    })
+                    //    .width(Length::Fill)
+                    //    .height(Length::Fill)
+                    //    .into()
+
+                    container(editor)
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .into()
@@ -1450,64 +1461,3 @@ fn make_rect(p1: Point, p2: Point, is_round: bool) -> Shape {
     }
 }
 
-async fn open_file_dialog() -> Result<(PathBuf, String), String> {
-    let file = rfd::AsyncFileDialog::new()
-        .set_title("Open Text File")
-        .pick_file()
-        .await
-        .ok_or_else(|| String::from("Open canceled"))?;
-
-    let path = file.path().to_path_buf();
-    let contents = tokio::fs::read_to_string(&path)
-        .await
-        .map_err(|e| format!("Failed to read file: {e}"))?;
-
-    Ok((path, contents))
-}
-
-async fn save_file_dialog(
-    contents: String,
-    title: impl Into<String>,
-    default_name: impl Into<String>,
-) -> Result<PathBuf, String> {
-    let file = rfd::AsyncFileDialog::new()
-        .set_title(title)
-        .set_file_name(default_name)
-        .save_file()
-        .await
-        .ok_or_else(|| String::from("Save canceled"))?;
-
-    write_file(file.path().to_path_buf(), contents).await
-}
-
-async fn export_file_dialog(contents: String) -> Result<PathBuf, String> {
-    let file = rfd::AsyncFileDialog::new()
-        .set_title("Export Document")
-        .set_file_name("export.md")
-        .add_filter("Markdown", &["md"])
-        .add_filter("Plain Text", &["txt"])
-        .add_filter("HTML", &["html"])
-        .save_file()
-        .await
-        .ok_or_else(|| String::from("Export canceled"))?;
-
-    let path = file.path().to_path_buf();
-
-    // Format output based on chosen export extension
-    let formatted = match path.extension().and_then(|e| e.to_str()) {
-        Some("html") => format!(
-            "<!DOCTYPE html>\n<html>\n<body>\n<pre>{}</pre>\n</body>\n</html>",
-            contents.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-        ),
-        _ => contents,
-    };
-
-    write_file(path, formatted).await
-}
-
-async fn write_file(path: PathBuf, contents: String) -> Result<PathBuf, String> {
-    tokio::fs::write(&path, contents)
-        .await
-        .map_err(|e| format!("Write error: {e}"))?;
-    Ok(path)
-}
