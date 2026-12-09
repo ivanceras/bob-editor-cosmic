@@ -1,19 +1,7 @@
-use cosmic::app::{Core, Settings, Task};
-use cosmic::iced::keyboard::{self, Key};
-use cosmic::iced::mouse::{self, Cursor};
-use cosmic::iced::widget::canvas::{self, Action, Canvas, Event, Frame, Geometry, Path, Stroke};
-use cosmic::iced::widget::pane_grid::{self, PaneGrid};
-use cosmic::iced::widget::scrollable::{self, Scrollable};
-use cosmic::iced::widget::text::Wrapping;
-use cosmic::iced::widget::text_editor;
-use cosmic::iced::{
-    Alignment, Background, Border, Color, Length, Point, Radius, Rectangle, Size, Vector,
-};
-use cosmic::widget::canvas::{Event as CanvasEvent, LineCap, LineDash, LineJoin, Program};
-use cosmic::widget::menu::{self, Item as MenuItem, Tree as MenuTree};
-use cosmic::widget::RcElementWrapper;
-use cosmic::widget::{self, button, column, container, row, text, text_input, tooltip};
-use cosmic::{Application, Element, Renderer, Theme};
+#![deny(warnings)]
+use cosmic::iced::widget::canvas::{Frame, Path, Stroke};
+use cosmic::iced::{Color, Point};
+use cosmic::widget::canvas::LineCap;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Line {

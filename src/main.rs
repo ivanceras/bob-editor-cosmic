@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+//#![deny(warnings)]
 
 use cosmic::app::{Core, Settings, Task};
 use cosmic::iced::keyboard::{self, Key};
@@ -11,13 +11,14 @@ use cosmic::iced::widget::text_editor;
 use cosmic::iced::{
     Alignment, Background, Border, Color, Length, Point, Radius, Rectangle, Size, Vector,
 };
-use cosmic::widget::canvas::{Event as CanvasEvent, LineCap, LineDash, LineJoin, Program};
+use cosmic::widget::canvas::{LineCap, LineJoin, Program};
 use cosmic::widget::menu::{self, Item as MenuItem, Tree as MenuTree};
 use cosmic::widget::RcElementWrapper;
-use cosmic::widget::{self, button, column, container, row, text, text_input, tooltip};
+use cosmic::widget::{self, button, column, container, row, text, tooltip};
 use cosmic::{Application, Element, Renderer, Theme};
+use std::collections::HashMap;
 
-use line::{Line};
+use line::Line;
 
 mod line;
 
@@ -61,7 +62,7 @@ impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
 
         let color = Color::from(theme.cosmic().on_bg_color());
 
-        let stroke = match self.tool {
+        match self.tool {
             Tool::Select => {
                 // Normalize to a 24x24 grid
                 let sx = bounds.width / 24.0;
@@ -139,7 +140,6 @@ impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
                     Point::new(19.0 * scale, 19.0 * scale),
                 );
 
-
                 line.draw_connector_line(
                     &mut frame,
                     color,
@@ -190,7 +190,7 @@ impl<Message> Program<Message, Theme, Renderer> for ToolIcon {
 
                 frame.fill(&nodes, color);
             }
-        };
+        }
 
         vec![frame.into_geometry()]
     }
@@ -289,7 +289,7 @@ impl Shape {
             Shape::Rectangle {
                 top_left,
                 size,
-                is_round,
+                is_round: _,
             } => {
                 let left = top_left.x;
                 let top = top_left.y;
@@ -324,7 +324,7 @@ impl Shape {
             Shape::Rectangle {
                 top_left,
                 size,
-                is_round,
+                is_round: _,
             } => {
                 let left = top_left.x;
                 let top = top_left.y;
@@ -399,7 +399,7 @@ impl Shape {
             Shape::Rectangle {
                 top_left,
                 size,
-                is_round,
+                is_round: _,
             } => {
                 let r = *top_left;
                 let right = r.x + size.width;
@@ -1267,7 +1267,7 @@ impl canvas::Program<Message, Theme, Renderer> for DrawingApp {
                 end,
                 control,
             } => {
-                let s = Shape::ArrowLine {
+                Shape::ArrowLine {
                     start: *start,
                     control: *control,
                     end: *end,
