@@ -1,5 +1,6 @@
 //#![deny(warnings)]
 
+use cosmic::app::ContextDrawer;
 use cosmic::app::{Core, Settings, Task};
 use cosmic::iced::keyboard::{self, Key};
 use cosmic::iced::mouse::{self, Cursor};
@@ -18,7 +19,6 @@ use cosmic::widget::RcElementWrapper;
 use cosmic::widget::{self, button, column, container, context_drawer, row, text, tooltip};
 use cosmic::ApplicationExt;
 use cosmic::{Application, Element, Renderer, Theme};
-use cosmic::app::ContextDrawer;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -944,14 +944,14 @@ impl Application for DrawingApp {
                     .spacing(8)
                     .padding([6, 12]);
 
-                    let drawing_canvas = Canvas::new(DrawingCanvas{
+                    let drawing_canvas = Canvas::new(DrawingCanvas {
                         active_tool: &self.active_tool,
                         shapes: &self.shapes,
                         selected_shape: &self.selected_shape,
                         cache: &self.cache,
                     })
-                        .width(Length::Fixed(self.canvas_width * self.zoom))
-                        .height(Length::Fixed(self.canvas_height * self.zoom));
+                    .width(Length::Fixed(self.canvas_width * self.zoom))
+                    .height(Length::Fixed(self.canvas_height * self.zoom));
 
                     let scrolled_canvas = Scrollable::new(drawing_canvas)
                         .direction(scrollable::Direction::Both {
@@ -1071,7 +1071,7 @@ pub enum InteractionState {
     Editing(EditDrag),
 }
 
-struct DrawingCanvas<'a>{
+struct DrawingCanvas<'a> {
     active_tool: &'a Tool,
     shapes: &'a [Shape],
     selected_shape: &'a Option<usize>,
