@@ -11,6 +11,10 @@ cosmic = { package = "libcosmic", git = "https://github.com/pop-os/libcosmic", f
     "winit",
     "wgpu",
     "a11y",
+    "about",
+    "desktop",
+    "winit",
 ] }
 rfd = "0.15"
 tokio = { version = "1", features = ["fs"] }
+open = "5.4.5"

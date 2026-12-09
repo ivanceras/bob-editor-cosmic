@@ -11,18 +11,21 @@ use cosmic::iced::widget::text_editor;
 use cosmic::iced::{
     Alignment, Background, Border, Color, Font, Length, Point, Radius, Rectangle, Size, Vector,
 };
+use cosmic::widget::about::{about, About};
 use cosmic::widget::canvas::{LineCap, LineJoin, Program};
 use cosmic::widget::menu::{self, Item as MenuItem, Tree as MenuTree};
 use cosmic::widget::RcElementWrapper;
-use cosmic::widget::{self, button, column, container, row, text, tooltip};
+use cosmic::widget::{self, button, column, container, context_drawer, row, text, tooltip};
+use cosmic::ApplicationExt;
 use cosmic::{Application, Element, Renderer, Theme};
+use cosmic::app::ContextDrawer;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use line::Line;
 
-mod line;
 mod file_dialog;
+mod line;
 
 fn main() -> cosmic::iced::Result {
     let settings = Settings::default().size(Size::new(1000.0, 750.0));
@@ -468,6 +471,7 @@ enum MenuAction {
     SaveFile,
     SaveFileAs,
     ExportFile,
+    ToggleAbout,
 }
 
 impl menu::action::MenuAction for MenuAction {
@@ -491,6 +495,7 @@ impl menu::action::MenuAction for MenuAction {
             MenuAction::SaveFile => Message::SaveFile,
             MenuAction::SaveFileAs => Message::SaveFileAs,
             MenuAction::ExportFile => Message::ExportFile,
+            MenuAction::ToggleAbout => Message::ToggleAbout,
         }
     }
 }
@@ -534,6 +539,8 @@ enum Message {
     ExportFile,
     FileSaved(Result<PathBuf, String>),
     FileExported(Result<PathBuf, String>),
+    ToggleAbout,
+    Open(String),
 }
 
 struct DrawingApp {
@@ -557,6 +564,7 @@ struct DrawingApp {
     current_path: Option<PathBuf>,
     is_dirty: bool,
     status: String,
+    about: About,
 }
 
 impl Application for DrawingApp {
@@ -575,6 +583,20 @@ impl Application for DrawingApp {
     }
 
     fn init(core: Core, _flags: Self::Flags) -> (Self, Task<Self::Message>) {
+        let about = About::default()
+            .name("About BobEditor")
+            .icon(widget::icon::from_name(Self::APP_ID))
+            .version("0.1.0")
+            .author("Jovansonlee Cesar")
+            .license("MPL-2.0")
+            .license_url("https://choosealicense.com/licenses/mpl-2.0/")
+            .developers([("Jovansonlee Cesar", "ivanceras@gmail.com")])
+            .links([
+                ("Website", "https://ivanceras.github.io/content/Svgbob.html"),
+                ("Repository", "https://github.com/ivanceras/svgbob/"),
+                ("Support", "https://github.com/ivanceras/svgbob/issues"),
+            ]);
+
         // Initialize PaneGrid with Canvas on the left and Editor on the right
         let (mut panes, canvas_pane) = pane_grid::State::new(PaneKind::Canvas);
         let editor_pane = panes
@@ -606,9 +628,15 @@ impl Application for DrawingApp {
             current_path: None,
             is_dirty: false,
             status: String::from("New document"),
+            about,
         };
 
         (app, Task::none())
+    }
+
+    fn context_drawer(&self) -> ContextDrawer<'_, Self::Message> {
+        let about = about(&self.about, |url| Message::Open(url.to_owned()));
+        context_drawer(about, Message::ToggleAbout)
     }
 
     /// Places File, Edit, and View menus in the COSMIC window header bar
@@ -672,6 +700,7 @@ impl Application for DrawingApp {
                         self.word_wrap,
                         MenuAction::ToggleWordWrap,
                     ),
+                    MenuItem::Button("About", None, MenuAction::ToggleAbout),
                 ],
             ),
         );
@@ -867,9 +896,10 @@ impl Application for DrawingApp {
                         cosmic::action::app(Message::FileSaved(res))
                     });
                 } else {
-                    return Task::perform(file_dialog::save_file_dialog(text, "Save File", "untitled.txt"), |res| {
-                        cosmic::action::app(Message::FileSaved(res))
-                    });
+                    return Task::perform(
+                        file_dialog::save_file_dialog(text, "Save File", "untitled.txt"),
+                        |res| cosmic::action::app(Message::FileSaved(res)),
+                    );
                 }
             }
 
@@ -885,7 +915,6 @@ impl Application for DrawingApp {
 
                 return Task::perform(
                     file_dialog::save_file_dialog(text, "Save File As", default_name),
-
                     |res| cosmic::action::app(Message::FileSaved(res)),
                 );
             }
@@ -915,6 +944,13 @@ impl Application for DrawingApp {
             Message::FileExported(Err(err)) => {
                 self.status = err;
             }
+            Message::ToggleAbout => {
+                self.toggle_show_context();
+            }
+            Message::Open(url) => match open::that_detached(url) {
+                Ok(_) => (),
+                Err(err) => eprintln!("Failed to open URL: {err}"),
+            },
         }
         Task::none()
     }
@@ -1460,4 +1496,3 @@ fn make_rect(p1: Point, p2: Point, is_round: bool) -> Shape {
         is_round,
     }
 }
-
