@@ -534,7 +534,6 @@ struct DrawingApp {
     redo_stack: Vec<Shape>,
     canvas_width: f32,
     canvas_height: f32,
-    zoom: f32,
     word_wrap: bool,
     cache: canvas::Cache,
     editor_content: text_editor::Content,
@@ -595,7 +594,6 @@ impl Application for DrawingApp {
             redo_stack: Vec::new(),
             canvas_width: default_w,
             canvas_height: default_h,
-            zoom: 1.0,
             word_wrap: true,
             cache: canvas::Cache::default(),
             editor_content: text_editor::Content::with_text(
@@ -950,8 +948,8 @@ impl Application for DrawingApp {
                         selected_shape: &self.selected_shape,
                         cache: &self.cache,
                     })
-                    .width(Length::Fixed(self.canvas_width * self.zoom))
-                    .height(Length::Fixed(self.canvas_height * self.zoom));
+                    .width(Length::Fixed(self.canvas_width))
+                    .height(Length::Fixed(self.canvas_height));
 
                     let scrolled_canvas = Scrollable::new(drawing_canvas)
                         .direction(scrollable::Direction::Both {
