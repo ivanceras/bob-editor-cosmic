@@ -9,7 +9,7 @@ use cosmic::iced::widget::scrollable::{self, Scrollable};
 use cosmic::iced::widget::text::Wrapping;
 use cosmic::iced::widget::text_editor;
 use cosmic::iced::{
-    Alignment, Background, Border, Color, Length, Point, Radius, Rectangle, Size, Vector,
+    Alignment, Background, Border, Color, Font, Length, Point, Radius, Rectangle, Size, Vector,
 };
 use cosmic::widget::canvas::{LineCap, LineJoin, Program};
 use cosmic::widget::menu::{self, Item as MenuItem, Tree as MenuTree};
@@ -17,6 +17,7 @@ use cosmic::widget::RcElementWrapper;
 use cosmic::widget::{self, button, column, container, row, text, tooltip};
 use cosmic::{Application, Element, Renderer, Theme};
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use line::Line;
 
@@ -461,6 +462,11 @@ enum MenuAction {
     ToggleWordWrap,
     ToggleEditor,
     ToggleCanvas,
+    NewFile,
+    OpenFile,
+    SaveFile,
+    SaveFileAs,
+    ExportFile,
 }
 
 impl menu::action::MenuAction for MenuAction {
@@ -479,6 +485,11 @@ impl menu::action::MenuAction for MenuAction {
             MenuAction::ToggleWordWrap => Message::ToggleWordWrap,
             MenuAction::ToggleEditor => Message::ToggleEditor,
             MenuAction::ToggleCanvas => Message::ToggleCanvas,
+            MenuAction::NewFile => Message::NewFile,
+            MenuAction::OpenFile => Message::OpenFile,
+            MenuAction::SaveFile => Message::SaveFile,
+            MenuAction::SaveFileAs => Message::SaveFileAs,
+            MenuAction::ExportFile => Message::ExportFile,
         }
     }
 }
@@ -514,6 +525,14 @@ enum Message {
     PaneResized(pane_grid::ResizeEvent),
     ToggleCanvas,
     ToggleEditor,
+    NewFile,
+    OpenFile,
+    FileOpened(Result<(PathBuf, String), String>),
+    SaveFile,
+    SaveFileAs,
+    ExportFile,
+    FileSaved(Result<PathBuf, String>),
+    FileExported(Result<PathBuf, String>),
 }
 
 struct DrawingApp {
@@ -534,6 +553,9 @@ struct DrawingApp {
     selected_shape: Option<usize>,
     canvas_pane: Option<pane_grid::Pane>,
     editor_pane: Option<pane_grid::Pane>,
+    current_path: Option<PathBuf>,
+    is_dirty: bool,
+    status: String,
 }
 
 impl Application for DrawingApp {
@@ -580,6 +602,9 @@ impl Application for DrawingApp {
             selected_shape: None,
             canvas_pane: Some(canvas_pane),
             editor_pane,
+            current_path: None,
+            is_dirty: false,
+            status: String::from("New document"),
         };
 
         (app, Task::none())
@@ -595,6 +620,11 @@ impl Application for DrawingApp {
                 &key_binds,
                 vec![
                     MenuItem::Button("New Canvas", None, MenuAction::NewCanvas),
+                    MenuItem::Button("New", None, MenuAction::NewFile),
+                    MenuItem::Button("Open", None, MenuAction::OpenFile),
+                    MenuItem::Button("Save", None, MenuAction::SaveFile),
+                    MenuItem::Button("Save As", None, MenuAction::SaveFileAs),
+                    MenuItem::Button("Export", None, MenuAction::ExportFile),
                     MenuItem::Divider,
                     MenuItem::Button("Quit", None, MenuAction::Quit),
                 ],
@@ -801,6 +831,85 @@ impl Application for DrawingApp {
                 }
                 self.cache.clear();
             }
+            Message::NewFile => {
+                self.editor_content = text_editor::Content::new();
+                self.current_path = None;
+                self.is_dirty = false;
+                self.status = String::from("Created new file");
+            }
+
+            Message::OpenFile => {
+                return Task::perform(open_file_dialog(), |res| {
+                    cosmic::action::app(Message::FileOpened(res))
+                });
+            }
+
+            Message::FileOpened(Ok((path, text))) => {
+                self.editor_content = text_editor::Content::with_text(&text);
+                self.status = format!("Opened: {}", path.display());
+                self.current_path = Some(path);
+                self.is_dirty = false;
+            }
+
+            Message::FileOpened(Err(err)) => {
+                self.status = err;
+            }
+
+            Message::SaveFile => {
+                let text = self.editor_content.text();
+                if let Some(path) = self.current_path.clone() {
+                    return Task::perform(write_file(path, text), |res| {
+                        cosmic::action::app(Message::FileSaved(res))
+                    });
+                } else {
+                    return Task::perform(save_file_dialog(text, "Save File", "untitled.txt"), |res| {
+                        cosmic::action::app(Message::FileSaved(res))
+                    });
+                }
+            }
+
+            Message::SaveFileAs => {
+                let text = self.editor_content.text();
+                let default_name = self
+                    .current_path
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("untitled.txt")
+                    .to_string();
+
+                return Task::perform(
+                    save_file_dialog(text, "Save File As", default_name),
+
+                    |res| cosmic::action::app(Message::FileSaved(res)),
+                );
+            }
+
+            Message::ExportFile => {
+                let text = self.editor_content.text();
+                return Task::perform(export_file_dialog(text), |res| {
+                    cosmic::action::app(Message::FileExported(res))
+                });
+            }
+
+            Message::FileSaved(Ok(path)) => {
+                self.status = format!("Saved: {}", path.display());
+                self.current_path = Some(path);
+                self.is_dirty = false;
+            }
+
+            Message::FileSaved(Err(err)) => {
+                self.status = err;
+            }
+
+            Message::FileExported(Ok(path)) => {
+                // Exporting writes a copy without changing `current_path` or `is_dirty`
+                self.status = format!("Exported to: {}", path.display());
+            }
+
+            Message::FileExported(Err(err)) => {
+                self.status = err;
+            }
         }
         Task::none()
     }
@@ -893,17 +1002,17 @@ impl Application for DrawingApp {
                     // 3. Right-Side Text Editor
                     let editor = text_editor(&self.editor_content)
                         .on_action(Message::EditorAction)
-                        .height(Length::Fill)
-                        .padding(0)
+                        .height(Length::Shrink)
+                        .padding(2)
                         .wrapping(wrapping)
                         .style(|theme: &Theme, status: text_editor::Status| {
                             let cosmic = theme.cosmic();
                             let mut style = text_editor::Style {
                                 background: Background::Color(Color::TRANSPARENT),
                                 border: Border {
-                                    color: Color::TRANSPARENT,
-                                    width: 0.0,
-                                    radius: 0.0.into(),
+                                    color: cosmic.accent_color().into(),
+                                    width: 2.0,
+                                    radius: cosmic.radius_s().into(),
                                 },
                                 placeholder: cosmic.background(true).on.into(),
                                 value: cosmic.background(true).on.into(),
@@ -920,7 +1029,11 @@ impl Application for DrawingApp {
                             style
                         });
 
-                    container(editor)
+                    Scrollable::new(editor)
+                        .direction(scrollable::Direction::Both {
+                            vertical: scrollable::Scrollbar::default(),
+                            horizontal: scrollable::Scrollbar::default(),
+                        })
                         .width(Length::Fill)
                         .height(Length::Fill)
                         .into()
@@ -1335,4 +1448,66 @@ fn make_rect(p1: Point, p2: Point, is_round: bool) -> Shape {
         size: Size::new(width, height),
         is_round,
     }
+}
+
+async fn open_file_dialog() -> Result<(PathBuf, String), String> {
+    let file = rfd::AsyncFileDialog::new()
+        .set_title("Open Text File")
+        .pick_file()
+        .await
+        .ok_or_else(|| String::from("Open canceled"))?;
+
+    let path = file.path().to_path_buf();
+    let contents = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| format!("Failed to read file: {e}"))?;
+
+    Ok((path, contents))
+}
+
+async fn save_file_dialog(
+    contents: String,
+    title: impl Into<String>,
+    default_name: impl Into<String>,
+) -> Result<PathBuf, String> {
+    let file = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .set_file_name(default_name)
+        .save_file()
+        .await
+        .ok_or_else(|| String::from("Save canceled"))?;
+
+    write_file(file.path().to_path_buf(), contents).await
+}
+
+async fn export_file_dialog(contents: String) -> Result<PathBuf, String> {
+    let file = rfd::AsyncFileDialog::new()
+        .set_title("Export Document")
+        .set_file_name("export.md")
+        .add_filter("Markdown", &["md"])
+        .add_filter("Plain Text", &["txt"])
+        .add_filter("HTML", &["html"])
+        .save_file()
+        .await
+        .ok_or_else(|| String::from("Export canceled"))?;
+
+    let path = file.path().to_path_buf();
+
+    // Format output based on chosen export extension
+    let formatted = match path.extension().and_then(|e| e.to_str()) {
+        Some("html") => format!(
+            "<!DOCTYPE html>\n<html>\n<body>\n<pre>{}</pre>\n</body>\n</html>",
+            contents.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        ),
+        _ => contents,
+    };
+
+    write_file(path, formatted).await
+}
+
+async fn write_file(path: PathBuf, contents: String) -> Result<PathBuf, String> {
+    tokio::fs::write(&path, contents)
+        .await
+        .map_err(|e| format!("Write error: {e}"))?;
+    Ok(path)
 }
